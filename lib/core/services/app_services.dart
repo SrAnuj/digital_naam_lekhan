@@ -2,6 +2,8 @@ import '../../features/auth/data/auth_repository.dart';
 import '../../features/auth/data/session_store.dart';
 import '../../features/auth/data/token_storage.dart';
 import '../../features/pages/data/page_repository.dart';
+import '../../features/products/data/product_checkout_service.dart';
+import '../../features/products/data/product_service.dart';
 import '../network/api_client.dart';
 import 'fcm_service.dart';
 
@@ -15,6 +17,8 @@ class AppServices {
   static late final SessionStore session;
   static late final FcmService fcm;
   static late final PageRepository pages;
+  static late final ProductService products;
+  static late final ProductCheckoutService checkout;
 
   /// Initializes all application-wide services.
   static Future<void> init() async {
@@ -37,7 +41,13 @@ class AppServices {
     // 5. CMS Pages repository.
     pages = PageRepository(api);
 
-    // 6. Load locally saved app session and preferences.
+    // 6. Customer Product Catalogue service.
+    products = ProductService(api);
+
+    // 7. Product checkout and payment service.
+    checkout = ProductCheckoutService(api);
+
+    // 8. Load locally saved app session and preferences.
     session = await SessionStore.load();
   }
 }

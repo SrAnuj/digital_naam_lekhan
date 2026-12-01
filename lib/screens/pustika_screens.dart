@@ -9,6 +9,12 @@ import '../data.dart';
 import '../theme.dart';
 import '../widgets.dart';
 import 'sankalp_setup_screens.dart' show MiniPage;
+import '../core/services/digital_pustika_pdf_service.dart';
+import '../core/services/app_services.dart';
+import '../features/products/data/product_model.dart';
+import 'package:razorpay_flutter/razorpay_flutter.dart';
+import 'package:dio/dio.dart';
+
 // ───────────────────────── 18. COMPLETION SCREEN ─────────────────────────
 
 class CompletionScreen extends StatelessWidget {
@@ -99,6 +105,7 @@ class DigitalPustikaPreviewScreen extends StatefulWidget {
 class _DigitalPustikaPreviewScreenState
     extends State<DigitalPustikaPreviewScreen> {
   int _sel = 0;
+  bool _isGeneratingPdf = false;
 
   static const _labels = [
     'Front Cover',
@@ -106,6 +113,41 @@ class _DigitalPustikaPreviewScreenState
     'Writing Page',
     'Completion',
   ];
+
+  Future<void> _openPdfPreview() async {
+    if (_isGeneratingPdf) return;
+
+    final deity = AppState.deity;
+
+    if (deity == null || AppState.target <= 0) {
+      showDemoSnack(
+        context,
+        'Please select a Naam and target first.',
+      );
+      return;
+    }
+
+    setState(() => _isGeneratingPdf = true);
+
+    try {
+      await DigitalPustikaPdfService.previewPdf(
+        deityName: deity.hi,
+        recipient: AppState.forWhom == 'Myself'
+            ? 'मेरे लिए'
+            : '${AppState.forWhom} के लिए',
+        target: AppState.target,
+        userName: AppState.name,
+      );
+    } catch (e) {
+      if (mounted) {
+        showDemoSnack(context, 'PDF generation failed: $e');
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isGeneratingPdf = false);
+      }
+    }
+  }
 
   Widget _big(Deity d) {
     switch (_sel) {
@@ -127,10 +169,15 @@ class _DigitalPustikaPreviewScreenState
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Text('सप्रेम भेंट', style: AppText.hindi(22)),
+                    Text(
+                      'सप्रेम भेंट',
+                      style: AppText.hindi(22),
+                    ),
                     const SizedBox(height: 10),
                     Text(
-                      'मेरी माँ के लिए',
+                      AppState.forWhom == 'Myself'
+                          ? 'मेरे लिए'
+                          : '${AppState.forWhom} के लिए',
                       style: AppText.hindi(18, c: AppColors.ink),
                     ),
                     const SizedBox(height: 14),
@@ -143,7 +190,10 @@ class _DigitalPustikaPreviewScreenState
                     Text(
                       'प्रेम सहित — ${AppState.name}',
                       textAlign: TextAlign.center,
-                      style: AppText.hindi(15, c: AppColors.maroon),
+                      style: AppText.hindi(
+                        15,
+                        c: AppColors.maroon,
+                      ),
                     ),
                   ],
                 ),
@@ -186,11 +236,17 @@ class _DigitalPustikaPreviewScreenState
                     const SizedBox(height: 8),
                     Text(
                       '${fmt(AppState.target)} ${d.hi} Naam',
-                      style: AppText.hindi(16, c: AppColors.ink),
+                      style: AppText.hindi(
+                        16,
+                        c: AppColors.ink,
+                      ),
                     ),
                     Text(
                       'Completed by ${AppState.name}',
-                      style: AppText.body(12, c: AppColors.muted),
+                      style: AppText.body(
+                        12,
+                        c: AppColors.muted,
+                      ),
                     ),
                   ],
                 ),
@@ -207,20 +263,39 @@ class _DigitalPustikaPreviewScreenState
 
     return DevScaffold(
       title: 'Digital Pustika Preview',
-      bottom: Row(
+      bottom: Column(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Expanded(
-            child: SecondaryButton(
-              label: 'Free Preview',
-              onTap: () => Navigator.pushNamed(context, '/example-page'),
-            ),
+          PrimaryButton(
+            label: _isGeneratingPdf
+                ? 'Preparing PDF...'
+                : 'Preview / Download PDF',
+            leading: Icons.picture_as_pdf_rounded,
+            onTap: _openPdfPreview,
           ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: PrimaryButton(
-              label: 'Buy Full Pustika',
-              onTap: () => Navigator.pushNamed(context, '/payment'),
-            ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: SecondaryButton(
+                  label: 'Free Preview',
+                  onTap: () => Navigator.pushNamed(
+                    context,
+                    '/example-page',
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: PrimaryButton(
+                  label: 'Buy Full Pustika',
+                  onTap: () => Navigator.pushNamed(
+                    context,
+                    '/payment',
+                  ),
+                ),
+              ),
+            ],
           ),
         ],
       ),
@@ -236,7 +311,10 @@ class _DigitalPustikaPreviewScreenState
           const SizedBox(height: 10),
           Text(
             _labels[_sel],
-            style: AppText.body(12.5, c: AppColors.muted),
+            style: AppText.body(
+              12.5,
+              c: AppColors.muted,
+            ),
           ),
           const SizedBox(height: 14),
           Row(
@@ -271,7 +349,7 @@ class _DigitalPustikaPreviewScreenState
   }
 }
 
-// ───────────────────────── 20. PAYMENT ─────────────────────────
+// ───────────────────────── 20. PAYMENT / PRODUCT SELECTION ─────────────────────────
 
 class PaymentScreen extends StatefulWidget {
   const PaymentScreen({super.key});
@@ -281,7 +359,33 @@ class PaymentScreen extends StatefulWidget {
 }
 
 class _PaymentScreenState extends State<PaymentScreen> {
-  int _method = 0;
+  late Future<ProductCatalogResponse> _productsFuture;
+
+  final _formKey = GlobalKey<FormState>();
+
+  final _customerNameController = TextEditingController();
+  final _customerPhoneController = TextEditingController();
+  final _customerEmailController = TextEditingController();
+
+  final _recipientNameController = TextEditingController();
+  final _addressLine1Controller = TextEditingController();
+  final _addressLine2Controller = TextEditingController();
+  final _landmarkController = TextEditingController();
+  final _cityController = TextEditingController();
+  final _stateController = TextEditingController();
+  final _postalCodeController = TextEditingController();
+  final _countryController = TextEditingController(text: 'India');
+  final _deliveryNotesController = TextEditingController();
+
+  late final Razorpay _razorpay;
+
+  ProductVariantModel? _selectedVariant;
+
+  bool _isProcessing = false;
+
+  int? _pendingLocalOrderId;
+  String? _pendingRazorpayOrderId;
+  String? _pendingOrderNumber;
 
   static const _methods = [
     (Icons.account_balance_wallet_rounded, 'UPI'),
@@ -291,97 +395,1356 @@ class _PaymentScreenState extends State<PaymentScreen> {
   ];
 
   @override
-  Widget build(BuildContext context) {
-    return DevScaffold(
-      title: 'Payment',
-      bottom: PrimaryButton(
-        label: 'Pay ₹149',
-        leading: Icons.lock_rounded,
-        onTap: () {
-          showDemoSnack(
-            context,
-            'Payment successful (demo). Razorpay comes in Phase 4.',
-          );
-          Navigator.pushNamed(context, '/purchases');
-        },
+  void initState() {
+    super.initState();
+
+    _loadProducts();
+
+    _razorpay = Razorpay();
+    _razorpay.on(
+      Razorpay.EVENT_PAYMENT_SUCCESS,
+      _handlePaymentSuccess,
+    );
+    _razorpay.on(
+      Razorpay.EVENT_PAYMENT_ERROR,
+      _handlePaymentError,
+    );
+    _razorpay.on(
+      Razorpay.EVENT_EXTERNAL_WALLET,
+      _handleExternalWallet,
+    );
+  }
+
+  @override
+  void dispose() {
+    _razorpay.clear();
+
+    _customerNameController.dispose();
+    _customerPhoneController.dispose();
+    _customerEmailController.dispose();
+
+    _recipientNameController.dispose();
+    _addressLine1Controller.dispose();
+    _addressLine2Controller.dispose();
+    _landmarkController.dispose();
+    _cityController.dispose();
+    _stateController.dispose();
+    _postalCodeController.dispose();
+    _countryController.dispose();
+    _deliveryNotesController.dispose();
+
+    super.dispose();
+  }
+
+  void _loadProducts() {
+    _productsFuture = AppServices.products.fetchProducts(
+      page: 1,
+      perPage: 12,
+    );
+  }
+
+  void _retryLoading() {
+    setState(() {
+      _selectedVariant = null;
+      _loadProducts();
+    });
+  }
+
+  String _price(ProductVariantModel variant) {
+    return '₹${variant.priceRupees.toStringAsFixed(0)}';
+  }
+
+  String _comparePrice(ProductVariantModel variant) {
+    final price = variant.compareAtPriceRupees;
+
+    if (price == null || price <= variant.priceRupees) {
+      return '';
+    }
+
+    return '₹${price.toStringAsFixed(0)}';
+  }
+
+  bool _isAvailable(ProductVariantModel variant) {
+    if (variant.isPhysical && variant.trackInventory) {
+      return (variant.stockQuantity ?? 0) > 0;
+    }
+
+    return true;
+  }
+
+  ProductVariantModel? _findLatestVariant(
+    ProductCatalogResponse result,
+    int variantId,
+  ) {
+    for (final product in result.items) {
+      for (final variant in product.variants) {
+        if (variant.id == variantId) {
+          return variant;
+        }
+      }
+    }
+
+    return null;
+  }
+
+  Widget _variantCard({
+    required ProductVariantModel variant,
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    final isDigital = variant.isDigital;
+    final available = _isAvailable(variant);
+    final comparePrice = _comparePrice(variant);
+
+    return GestureDetector(
+      onTap: available && !_isProcessing ? onTap : null,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        margin: const EdgeInsets.only(bottom: 12),
+        padding: const EdgeInsets.all(15),
+        decoration: BoxDecoration(
+          color: selected ? AppColors.creamDark.o(0.55) : AppColors.card,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: selected ? AppColors.maroon : AppColors.line,
+            width: selected ? 2 : 1,
+          ),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 46,
+              height: 46,
+              decoration: BoxDecoration(
+                color: AppColors.creamDark,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Icon(
+                isDigital
+                    ? Icons.picture_as_pdf_rounded
+                    : Icons.menu_book_rounded,
+                color: AppColors.maroon,
+                size: 25,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    variant.name,
+                    style: AppText.body(
+                      14,
+                      w: FontWeight.w700,
+                      c: AppColors.maroonDark,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    isDigital
+                        ? 'Digital PDF download'
+                        : 'Printed copy delivered to your address',
+                    style: AppText.body(
+                      11.5,
+                      c: AppColors.muted,
+                    ),
+                  ),
+                  if (!isDigital) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      variant.trackInventory
+                          ? 'Stock available: ${variant.stockQuantity ?? 0}'
+                          : 'Stock availability not tracked',
+                      style: AppText.body(
+                        10.5,
+                        c: available ? AppColors.success : Colors.red,
+                      ),
+                    ),
+                  ],
+                  if (!available) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      'Currently unavailable',
+                      style: AppText.body(
+                        11,
+                        c: Colors.red,
+                        w: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text(
+                  _price(variant),
+                  style: AppText.display(
+                    20,
+                    c: AppColors.maroon,
+                  ),
+                ),
+                if (comparePrice.isNotEmpty)
+                  Text(
+                    comparePrice,
+                    style: AppText.body(
+                      11,
+                      c: AppColors.muted,
+                    ).copyWith(
+                      decoration: TextDecoration.lineThrough,
+                    ),
+                  ),
+                const SizedBox(height: 5),
+                Icon(
+                  selected
+                      ? Icons.radio_button_checked_rounded
+                      : Icons.radio_button_off_rounded,
+                  color: selected ? AppColors.maroon : AppColors.muted,
+                  size: 21,
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
-      body: Column(
+    );
+  }
+
+  Widget _inputField({
+    required String label,
+    required TextEditingController controller,
+    required String? Function(String?) validator,
+    TextInputType keyboardType = TextInputType.text,
+    int maxLines = 1,
+    String? hint,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: TextFormField(
+        controller: controller,
+        keyboardType: keyboardType,
+        maxLines: maxLines,
+        validator: validator,
+        style: AppText.body(
+          13,
+          c: AppColors.ink,
+        ),
+        decoration: InputDecoration(
+          labelText: label,
+          hintText: hint,
+          labelStyle: AppText.body(
+            12,
+            c: AppColors.muted,
+          ),
+          hintStyle: AppText.body(
+            12,
+            c: AppColors.muted,
+          ),
+          filled: true,
+          fillColor: AppColors.creamLight,
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 13,
+            vertical: 13,
+          ),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(9),
+            borderSide: BorderSide(color: AppColors.line),
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(9),
+            borderSide: BorderSide(color: AppColors.line),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(9),
+            borderSide: BorderSide(
+              color: AppColors.maroon,
+              width: 1.5,
+            ),
+          ),
+          errorBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(9),
+            borderSide: const BorderSide(color: Colors.red),
+          ),
+        ),
+      ),
+    );
+  }
+
+  String? _requiredValidator(String? value) {
+    if (value == null || value.trim().isEmpty) {
+      return 'This field is required.';
+    }
+
+    return null;
+  }
+
+  Widget _buildCustomerForm() {
+    final isPhysical = _selectedVariant?.isPhysical ?? false;
+
+    return Form(
+      key: _formKey,
+      child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          const SizedBox(height: 22),
+          Text(
+            'Customer Details',
+            style: AppText.display(
+              19,
+              c: AppColors.maroon,
+            ),
+          ),
+          const SizedBox(height: 5),
+          Text(
+            'Enter the details for your order.',
+            style: AppText.body(
+              12,
+              c: AppColors.muted,
+            ),
+          ),
+          const SizedBox(height: 13),
+          _inputField(
+            label: 'Customer Name *',
+            controller: _customerNameController,
+            validator: _requiredValidator,
+          ),
+          _inputField(
+            label: 'Mobile Number *',
+            controller: _customerPhoneController,
+            keyboardType: TextInputType.phone,
+            validator: (value) {
+              if (value == null || value.trim().isEmpty) {
+                return 'Mobile number is required.';
+              }
+
+              if (value.trim().length < 10) {
+                return 'Please enter a valid mobile number.';
+              }
+
+              return null;
+            },
+          ),
+          _inputField(
+            label: 'Email Address (Optional)',
+            controller: _customerEmailController,
+            keyboardType: TextInputType.emailAddress,
+            validator: (value) {
+              if (value == null || value.trim().isEmpty) {
+                return null;
+              }
+
+              if (!value.contains('@') || !value.contains('.')) {
+                return 'Please enter a valid email address.';
+              }
+
+              return null;
+            },
+          ),
+          if (isPhysical) ...[
+            const SizedBox(height: 12),
+            Divider(color: AppColors.line),
+            const SizedBox(height: 12),
+            Text(
+              'Shipping Address',
+              style: AppText.display(
+                19,
+                c: AppColors.maroon,
+              ),
+            ),
+            const SizedBox(height: 5),
+            Text(
+              'Required for delivery of your printed Pustika.',
+              style: AppText.body(
+                12,
+                c: AppColors.muted,
+              ),
+            ),
+            const SizedBox(height: 13),
+            _inputField(
+              label: 'Recipient Name',
+              controller: _recipientNameController,
+              validator: _requiredValidator,
+            ),
+            _inputField(
+              label: 'Address Line 1 *',
+              controller: _addressLine1Controller,
+              validator: _requiredValidator,
+            ),
+            _inputField(
+              label: 'Address Line 2 (Optional)',
+              controller: _addressLine2Controller,
+              validator: (_) => null,
+            ),
+            _inputField(
+              label: 'Landmark (Optional)',
+              controller: _landmarkController,
+              validator: (_) => null,
+            ),
+            _inputField(
+              label: 'City *',
+              controller: _cityController,
+              validator: _requiredValidator,
+            ),
+            _inputField(
+              label: 'State *',
+              controller: _stateController,
+              validator: _requiredValidator,
+            ),
+            _inputField(
+              label: 'PIN Code *',
+              controller: _postalCodeController,
+              keyboardType: TextInputType.number,
+              validator: (value) {
+                if (value == null || value.trim().isEmpty) {
+                  return 'PIN code is required.';
+                }
+
+                if (value.trim().length < 5) {
+                  return 'Please enter a valid PIN code.';
+                }
+
+                return null;
+              },
+            ),
+            _inputField(
+              label: 'Country *',
+              controller: _countryController,
+              validator: _requiredValidator,
+            ),
+            _inputField(
+              label: 'Delivery Instructions (Optional)',
+              controller: _deliveryNotesController,
+              maxLines: 3,
+              validator: (_) => null,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPaymentMethods() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const SizedBox(height: 20),
+        Text(
+          'Available Payment Methods',
+          style: AppText.display(
+            17,
+            c: AppColors.maroon,
+          ),
+        ),
+        const SizedBox(height: 10),
+        Wrap(
+          spacing: 9,
+          runSpacing: 9,
+          children: [
+            for (final method in _methods)
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 10,
+                ),
+                decoration: BoxDecoration(
+                  color: AppColors.creamDark.o(0.45),
+                  borderRadius: BorderRadius.circular(9),
+                  border: Border.all(color: AppColors.line),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      method.$1,
+                      color: AppColors.maroon,
+                      size: 18,
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      method.$2,
+                      style: AppText.body(
+                        11.5,
+                        w: FontWeight.w600,
+                        c: AppColors.maroonDark,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            const Icon(
+              Icons.verified_user_rounded,
+              size: 16,
+              color: AppColors.success,
+            ),
+            const SizedBox(width: 7),
+            Expanded(
+              child: Text(
+                'Secure payment powered by Razorpay. Choose your payment method during checkout.',
+                style: AppText.body(
+                  11,
+                  c: AppColors.muted,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildProductContent(ProductCatalogResponse result) {
+    if (result.items.isEmpty) {
+      return DevCard(
+        child: Column(
+          children: [
+            const Icon(
+              Icons.inventory_2_outlined,
+              size: 40,
+              color: AppColors.muted,
+            ),
+            const SizedBox(height: 10),
+            Text(
+              'No products available right now.',
+              style: AppText.body(13),
+            ),
+            const SizedBox(height: 12),
+            SecondaryButton(
+              label: 'Refresh',
+              onTap: _retryLoading,
+            ),
+          ],
+        ),
+      );
+    }
+
+    final product = result.items.first;
+    final digital = product.digitalVariant;
+    final physical = product.physicalVariant;
+    final selected = _selectedVariant;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        DevCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                product.name,
+                style: AppText.display(
+                  18,
+                  c: AppColors.maroon,
+                ),
+              ),
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  Icon(
+                    Icons.auto_stories_rounded,
+                    color: AppColors.gold,
+                    size: 19,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      '${fmt(AppState.target)} Naam',
+                      style: AppText.body(13),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Icon(
+                    Icons.person_rounded,
+                    color: AppColors.gold,
+                    size: 19,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      AppState.forWhom == 'Myself'
+                          ? 'Personalized for ${AppState.name}'
+                          : 'Gift for ${AppState.forWhom}',
+                      style: AppText.body(13),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Icon(
+                    Icons.temple_hindu_rounded,
+                    color: AppColors.gold,
+                    size: 19,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      AppState.deity == null
+                          ? 'Naam Lekhan'
+                          : 'श्री ${AppState.deity!.hi}',
+                      style: AppText.body(13),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 20),
+        Text(
+          'Choose Your Pustika',
+          style: AppText.display(
+            19,
+            c: AppColors.maroon,
+          ),
+        ),
+        const SizedBox(height: 5),
+        Text(
+          'Select digital or printed Pustika.',
+          style: AppText.body(
+            12,
+            c: AppColors.muted,
+          ),
+        ),
+        const SizedBox(height: 12),
+        if (digital != null)
+          _variantCard(
+            variant: digital,
+            selected: selected?.id == digital.id,
+            onTap: () {
+              setState(() {
+                _selectedVariant = digital;
+              });
+            },
+          ),
+        if (physical != null)
+          _variantCard(
+            variant: physical,
+            selected: selected?.id == physical.id,
+            onTap: () {
+              setState(() {
+                _selectedVariant = physical;
+              });
+            },
+          ),
+        if (digital == null && physical == null)
+          Text(
+            'No active product variants available.',
+            style: AppText.body(
+              12,
+              c: AppColors.muted,
+            ),
+          ),
+        if (selected != null) ...[
+          const SizedBox(height: 8),
           DevCard(
-            child: Column(
+            color: AppColors.creamDark.o(0.45),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Selected: ${selected.name}',
+                    style: AppText.body(
+                      13,
+                      w: FontWeight.w600,
+                      c: AppColors.maroon,
+                    ),
+                  ),
+                ),
+                Text(
+                  _price(selected),
+                  style: AppText.display(
+                    22,
+                    c: AppColors.maroon,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          _buildCustomerForm(),
+          _buildPaymentMethods(),
+        ],
+      ],
+    );
+  }
+
+  Map<String, dynamic> _asMap(dynamic value) {
+    if (value is Map<String, dynamic>) {
+      return value;
+    }
+
+    if (value is Map) {
+      return Map<String, dynamic>.from(value);
+    }
+
+    throw Exception('Invalid response received from server.');
+  }
+
+  int _readInt(dynamic value) {
+    if (value is int) return value;
+    return int.tryParse(value?.toString() ?? '') ?? 0;
+  }
+
+  String _readString(dynamic value) {
+    return value?.toString() ?? '';
+  }
+
+  void _showMessage(String message) {
+    if (!mounted) return;
+
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+  }
+
+  Map<String, dynamic>? _buildShippingAddress() {
+    if (!(_selectedVariant?.isPhysical ?? false)) {
+      return null;
+    }
+
+    final customerName = _customerNameController.text.trim();
+    final customerPhone = _customerPhoneController.text.trim();
+
+    final recipientName = _recipientNameController.text.trim();
+
+    return {
+      'recipient_name': recipientName.isEmpty ? customerName : recipientName,
+      'phone': customerPhone,
+      'address_line_1': _addressLine1Controller.text.trim(),
+      'address_line_2': _addressLine2Controller.text.trim(),
+      'landmark': _landmarkController.text.trim(),
+      'city': _cityController.text.trim(),
+      'state': _stateController.text.trim(),
+      'postal_code': _postalCodeController.text.trim(),
+      'country': _countryController.text.trim(),
+      'delivery_notes': _deliveryNotesController.text.trim(),
+    };
+  }
+
+  Future<void> _startCheckout(
+    AsyncSnapshot<ProductCatalogResponse> snapshot,
+  ) async {
+    if (_isProcessing) return;
+
+    if (!snapshot.hasData || _selectedVariant == null) {
+      _showMessage('Please select an available Pustika.');
+      return;
+    }
+
+    // Validate form safely.
+    final formState = _formKey.currentState;
+
+    if (formState == null) {
+      _showMessage(
+        'Customer details form is not ready. Please refresh and try again.',
+      );
+      debugPrint('CHECKOUT ERROR: FormState is null.');
+      return;
+    }
+
+    if (!formState.validate()) {
+      _showMessage('Please complete all required details.');
+      return;
+    }
+
+    final sankalpId = AppState.createdSankalpId;
+
+    if (sankalpId == null || sankalpId <= 0) {
+      _showMessage(
+        'Active Sankalp not found. Please complete your Sankalp setup first.',
+      );
+      return;
+    }
+
+    final latestVariant = _findLatestVariant(
+      snapshot.data!,
+      _selectedVariant!.id,
+    );
+
+    if (latestVariant == null || !_isAvailable(latestVariant)) {
+      _showMessage(
+        'This product is currently unavailable. Please refresh the catalogue.',
+      );
+      _retryLoading();
+      return;
+    }
+
+    if (AppState.target <= 0 || AppState.deity == null) {
+      _showMessage(
+        'Naam and target details are missing. Please check your Sankalp.',
+      );
+      return;
+    }
+
+    setState(() {
+      _selectedVariant = latestVariant;
+      _isProcessing = true;
+    });
+
+    try {
+      // Step 1: Create local order in Laravel.
+      debugPrint('CHECKOUT STEP 1: Creating local order...');
+
+      final orderResponse = await AppServices.checkout.createOrder(
+        productVariantId: latestVariant.id,
+        sankalpId: sankalpId,
+        customerName: _customerNameController.text.trim(),
+        customerPhone: _customerPhoneController.text.trim(),
+        customerEmail: _customerEmailController.text.trim(),
+        shippingAddress: _buildShippingAddress(),
+      );
+
+      if (orderResponse['status'] != true) {
+        throw Exception(
+          orderResponse['message']?.toString() ??
+              'Unable to create your order.',
+        );
+      }
+
+      final orderData = _asMap(orderResponse['data']);
+      final order = _asMap(orderData['order']);
+
+      final localOrderId = _readInt(order['id']);
+
+      if (localOrderId <= 0) {
+        throw Exception('Invalid order ID received from server.');
+      }
+
+      _pendingLocalOrderId = localOrderId;
+      _pendingOrderNumber = _readString(order['order_number']);
+
+      debugPrint('LOCAL ORDER CREATED: $localOrderId');
+      debugPrint('ORDER NUMBER: $_pendingOrderNumber');
+
+      // Step 2: Create Razorpay order on Laravel.
+      debugPrint('CHECKOUT STEP 2: Creating Razorpay order...');
+
+      final paymentResponse = await AppServices.checkout.createRazorpayOrder(
+        localOrderId: localOrderId,
+      );
+
+      if (paymentResponse['status'] != true) {
+        throw Exception(
+          paymentResponse['message']?.toString() ??
+              'Unable to initialize Razorpay payment.',
+        );
+      }
+
+      final paymentData = _asMap(paymentResponse['data']);
+      final razorpayData = _asMap(paymentData['razorpay']);
+
+      final keyId = _readString(razorpayData['key_id']);
+      final razorpayOrderId = _readString(
+        razorpayData['razorpay_order_id'],
+      );
+      final amount = _readInt(razorpayData['amount']);
+      final currency = _readString(razorpayData['currency']);
+
+      if (keyId.isEmpty ||
+          razorpayOrderId.isEmpty ||
+          amount <= 0 ||
+          currency.isEmpty) {
+        throw Exception(
+          'Invalid Razorpay order details received from server.',
+        );
+      }
+
+      _pendingRazorpayOrderId = razorpayOrderId;
+
+      // Step 3: Open Razorpay Checkout.
+      debugPrint('CHECKOUT STEP 3: Opening Razorpay Checkout...');
+      debugPrint('RAZORPAY ORDER ID: $razorpayOrderId');
+
+      _razorpay.open({
+        'key': keyId,
+        'amount': amount,
+        'currency': currency,
+        'name': 'NaamVriddhi',
+        'description': latestVariant.isDigital
+            ? 'Digital Naam Lekhan Pustika'
+            : 'Printed Naam Lekhan Pustika',
+        'order_id': razorpayOrderId,
+        'prefill': {
+          'contact': _customerPhoneController.text.trim(),
+          'email': _customerEmailController.text.trim(),
+        },
+        'notes': {
+          'local_order_id': localOrderId.toString(),
+          'order_number': _pendingOrderNumber ?? '',
+        },
+        'theme': {
+          'color': '#7B1113',
+        },
+      });
+
+      // Processing remains true until Razorpay callback.
+    } on DioException catch (e) {
+      debugPrint('========== CHECKOUT API ERROR ==========');
+      debugPrint('METHOD: ${e.requestOptions.method}');
+      debugPrint('URL: ${e.requestOptions.uri}');
+      debugPrint('STATUS: ${e.response?.statusCode}');
+      debugPrint('RESPONSE: ${e.response?.data}');
+      debugPrint('ERROR: ${e.message}');
+      debugPrint('========================================');
+
+      if (mounted) {
+        setState(() {
+          _isProcessing = false;
+        });
+      }
+
+      _showMessage(
+        'Checkout failed: HTTP ${e.response?.statusCode ?? 'Network Error'}. '
+        'Please check the console for details.',
+      );
+    } catch (e, stackTrace) {
+      debugPrint('========== CHECKOUT ERROR ==========');
+      debugPrint('ERROR: $e');
+      debugPrint('STACK TRACE: $stackTrace');
+      debugPrint('====================================');
+
+      if (mounted) {
+        setState(() {
+          _isProcessing = false;
+        });
+      }
+
+      _showMessage('Checkout could not be started: $e');
+    }
+  }
+
+  Future<void> _handlePaymentSuccess(
+    PaymentSuccessResponse response,
+  ) async {
+    final paymentId = response.paymentId ?? '';
+    final razorpayOrderId = response.orderId ?? '';
+    final signature = response.signature ?? '';
+
+    // Step 1: Validate callback details and pending order.
+    if (_pendingLocalOrderId == null ||
+        _pendingRazorpayOrderId == null ||
+        paymentId.isEmpty ||
+        razorpayOrderId.isEmpty ||
+        signature.isEmpty ||
+        razorpayOrderId != _pendingRazorpayOrderId) {
+      if (mounted) {
+        setState(() {
+          _isProcessing = false;
+        });
+      }
+
+      _showMessage(
+        'Payment callback details are incomplete or do not match your order. '
+        'Please contact support with your order number.',
+      );
+      return;
+    }
+
+    if (mounted) {
+      setState(() {
+        _isProcessing = true;
+      });
+    }
+
+    try {
+      // Step 2: Verify payment with Laravel backend.
+      final verifyResponse = await AppServices.checkout.verifyPayment(
+        localOrderId: _pendingLocalOrderId!,
+        razorpayOrderId: razorpayOrderId,
+        razorpayPaymentId: paymentId,
+        razorpaySignature: signature,
+      );
+
+      if (verifyResponse['status'] != true) {
+        throw Exception(
+          verifyResponse['message']?.toString() ??
+              'Payment verification was not successful.',
+        );
+      }
+
+      // Step 3: Read the actual Laravel response structure.
+      // Laravel returns data.order_status and data.payment_status.
+      final data = _asMap(verifyResponse['data']);
+
+      final orderStatus = _readString(
+        data['order_status'],
+      ).toLowerCase();
+
+      final paymentStatus = _readString(
+        data['payment_status'],
+      ).toLowerCase();
+
+      // Step 4: Confirm both order and payment status.
+      final orderConfirmed = orderStatus == 'paid';
+      final paymentConfirmed = paymentStatus == 'captured';
+
+      if (!orderConfirmed || !paymentConfirmed) {
+        throw Exception(
+          'Server has not confirmed the payment as captured yet. '
+          'Order status: ${orderStatus.isEmpty ? 'unknown' : orderStatus}, '
+          'Payment status: ${paymentStatus.isEmpty ? 'unknown' : paymentStatus}.',
+        );
+      }
+
+      if (!mounted) return;
+
+      setState(() {
+        _isProcessing = false;
+      });
+
+      // Step 5: Show success only after server verification.
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (dialogContext) {
+          return AlertDialog(
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+            ),
+            title: Row(
+              children: [
+                const Icon(
+                  Icons.check_circle_rounded,
+                  color: AppColors.success,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Payment Verified',
+                    style: AppText.display(
+                      19,
+                      c: AppColors.maroon,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Digital Naam Pustika',
-                  style: AppText.display(18),
+                  'Your Pustika order has been successfully paid.',
+                  style: AppText.body(13),
                 ),
                 const SizedBox(height: 10),
-                for (final feature in [
-                  '${fmt(AppState.target)} Naam',
-                  'Personalized Cover',
-                  'All Writing Pages',
-                  'Completion Certificate',
-                  'High-quality PDF',
-                ])
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 3),
-                    child: Row(
-                      children: [
-                        Icon(
-                          Icons.check_circle_rounded,
-                          size: 17,
-                          color: AppColors.gold,
-                        ),
-                        const SizedBox(width: 8),
-                        Text(feature, style: AppText.body(13)),
-                      ],
-                    ),
+                Text(
+                  'Order: ${_pendingOrderNumber ?? _pendingLocalOrderId}',
+                  style: AppText.body(
+                    12,
+                    c: AppColors.muted,
+                    w: FontWeight.w600,
                   ),
-                const SizedBox(height: 12),
-                const Divider(color: AppColors.line),
-                Center(
-                  child: Text('₹149', style: AppText.display(38)),
+                ),
+                const SizedBox(height: 5),
+                Text(
+                  'Payment ID: $paymentId',
+                  style: AppText.body(
+                    11,
+                    c: AppColors.muted,
+                  ),
                 ),
               ],
             ),
+            actions: [
+              TextButton(
+                onPressed: () {
+                  Navigator.of(dialogContext).pop();
+                },
+                child: Text(
+                  'Done',
+                  style: AppText.body(
+                    13,
+                    w: FontWeight.w700,
+                    c: AppColors.maroon,
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
+      );
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _isProcessing = false;
+        });
+      }
+
+      _showMessage(
+        'Payment callback received, but server verification is pending. '
+        'Please do not pay again. '
+        'Order: ${_pendingOrderNumber ?? _pendingLocalOrderId}. '
+        'Details: $e',
+      );
+    }
+  }
+
+  void _handlePaymentError(PaymentFailureResponse response) {
+    if (mounted) {
+      setState(() {
+        _isProcessing = false;
+      });
+    }
+
+    final message = response.message?.trim();
+
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) {
+        return AlertDialog(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
           ),
-          const SizedBox(height: 18),
-          Text(
-            'Pay with',
-            style: AppText.body(13, c: AppColors.muted),
+          title: Row(
+            children: [
+              const Icon(
+                Icons.cancel_rounded,
+                color: Colors.red,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Payment Not Completed',
+                  style: AppText.display(
+                    19,
+                    c: AppColors.maroon,
+                  ),
+                ),
+              ),
+            ],
           ),
-          const SizedBox(height: 8),
-          for (var i = 0; i < _methods.length; i++)
-            SelectTile(
-              label: _methods[i].$2,
-              selected: _method == i,
-              onTap: () => setState(() => _method = i),
-              leading: Icon(
-                _methods[i].$1,
-                color: AppColors.maroon,
-                size: 20,
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Your payment could not be completed. No successful payment confirmation was received.',
+                style: AppText.body(13),
+              ),
+              if (message != null && message.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Text(
+                  'Payment Details:',
+                  style: AppText.body(
+                    12,
+                    w: FontWeight.w700,
+                    c: AppColors.maroon,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  message,
+                  style: AppText.body(
+                    12,
+                    c: AppColors.muted,
+                  ),
+                ),
+              ],
+              const SizedBox(height: 12),
+              Text(
+                'If money was deducted from your account, please do not retry immediately. Contact support with your order details.',
+                style: AppText.body(
+                  12,
+                  c: AppColors.muted,
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () {
+                Navigator.of(dialogContext).pop();
+              },
+              child: Text(
+                'Done',
+                style: AppText.body(
+                  13,
+                  w: FontWeight.w700,
+                  c: AppColors.maroon,
+                ),
               ),
             ),
-          const SizedBox(height: 8),
-          Center(
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(
-                  Icons.verified_user_rounded,
-                  size: 15,
-                  color: AppColors.success,
-                ),
-                const SizedBox(width: 6),
-                Text(
-                  'Razorpay Secured Payment',
-                  style: AppText.body(11.5, c: AppColors.muted),
-                ),
-              ],
-            ),
+          ],
+        );
+      },
+    );
+  }
+
+  void _handleExternalWallet(ExternalWalletResponse response) {
+    if (mounted) {
+      setState(() {
+        _isProcessing = false;
+      });
+    }
+
+    final walletName = response.walletName?.trim();
+
+    final displayWalletName = walletName == null || walletName.isEmpty
+        ? 'External Wallet'
+        : walletName;
+
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) {
+        return AlertDialog(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
           ),
-        ],
+          title: Row(
+            children: [
+              const Icon(
+                Icons.account_balance_wallet_rounded,
+                color: Colors.orange,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'External Wallet Selected',
+                  style: AppText.display(
+                    19,
+                    c: AppColors.maroon,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '$displayWalletName has been selected for your payment.',
+                style: AppText.body(13),
+              ),
+              const SizedBox(height: 10),
+              Text(
+                'Please follow the instructions provided by the wallet to complete your transaction.',
+                style: AppText.body(13),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                'Your order will be confirmed only after successful payment verification by our server.',
+                style: AppText.body(
+                  12,
+                  c: AppColors.muted,
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () {
+                Navigator.of(dialogContext).pop();
+              },
+              child: Text(
+                'Done',
+                style: AppText.body(
+                  13,
+                  w: FontWeight.w700,
+                  c: AppColors.maroon,
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return DevScaffold(
+      title: 'Buy Naam Pustika',
+      bottom: FutureBuilder<ProductCatalogResponse>(
+        future: _productsFuture,
+        builder: (context, snapshot) {
+          final variant = _selectedVariant;
+
+          return PrimaryButton(
+            label: _isProcessing
+                ? 'Processing...'
+                : variant == null
+                    ? 'Select a Pustika'
+                    : 'Pay ${_price(variant)}',
+            leading: _isProcessing
+                ? Icons.hourglass_top_rounded
+                : Icons.lock_rounded,
+            onTap: _isProcessing ? () {} : () => _startCheckout(snapshot),
+          );
+        },
+      ),
+      body: FutureBuilder<ProductCatalogResponse>(
+        future: _productsFuture,
+        builder: (context, snapshot) {
+          if (snapshot.connectionState == ConnectionState.waiting) {
+            return const Center(
+              child: Padding(
+                padding: EdgeInsets.all(35),
+                child: CircularProgressIndicator(),
+              ),
+            );
+          }
+
+          if (snapshot.hasError) {
+            return DevCard(
+              child: Column(
+                children: [
+                  const Icon(
+                    Icons.cloud_off_rounded,
+                    color: Colors.red,
+                    size: 40,
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    'Unable to load products.',
+                    style: AppText.display(17),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    snapshot.error.toString(),
+                    textAlign: TextAlign.center,
+                    style: AppText.body(
+                      11,
+                      c: AppColors.muted,
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  PrimaryButton(
+                    label: 'Try Again',
+                    leading: Icons.refresh_rounded,
+                    onTap: _retryLoading,
+                  ),
+                ],
+              ),
+            );
+          }
+
+          if (!snapshot.hasData) {
+            return const SizedBox.shrink();
+          }
+
+          return _buildProductContent(snapshot.data!);
+        },
       ),
     );
   }

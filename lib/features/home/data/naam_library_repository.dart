@@ -257,8 +257,7 @@ class NaamLibraryRepository {
     }
   }
 
-  
-static Future<Map<String, dynamic>> createSankalp({
+  static Future<Map<String, dynamic>> createSankalp({
     required int naamLibraryId,
     required int sankalpTargetId,
     required int sankalpMemberId,
@@ -316,5 +315,4 @@ static Future<Map<String, dynamic>> createSankalp({
       throw Exception(message);
     }
   }
-
 }
