@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:screenshot/screenshot.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:gal/gal.dart';
+import 'package:razorpay_flutter/razorpay_flutter.dart';
+import 'package:dio/dio.dart';
 
 import '../data.dart';
 import '../theme.dart';
@@ -12,8 +14,6 @@ import 'sankalp_setup_screens.dart' show MiniPage;
 import '../core/services/digital_pustika_pdf_service.dart';
 import '../core/services/app_services.dart';
 import '../features/products/data/product_model.dart';
-import 'package:razorpay_flutter/razorpay_flutter.dart';
-import 'package:dio/dio.dart';
 
 // ───────────────────────── 18. COMPLETION SCREEN ─────────────────────────
 
@@ -74,7 +74,7 @@ class CompletionScreen extends StatelessWidget {
             child: Column(
               children: [
                 Text(
-                  '🙏  Congratulations  🙏',
+                  '🙏 Congratulations 🙏',
                   style: AppText.display(18, c: AppColors.maroon),
                 ),
                 const SizedBox(height: 6),
@@ -92,7 +92,7 @@ class CompletionScreen extends StatelessWidget {
   }
 }
 
-// ───────────────────────── 19. DIGITAL PUSTIKA PREVIEW ─────────────────────────
+// ─────────────────────── 19. DIGITAL PUSTIKA PREVIEW ───────────────────────
 
 class DigitalPustikaPreviewScreen extends StatefulWidget {
   const DigitalPustikaPreviewScreen({super.key});
@@ -106,6 +106,15 @@ class _DigitalPustikaPreviewScreenState
     extends State<DigitalPustikaPreviewScreen> {
   int _sel = 0;
   bool _isGeneratingPdf = false;
+  bool _isLoadingPurchase = false;
+
+  String? _purchaseError;
+
+  Deity? _purchaseDeity;
+  int? _purchaseTarget;
+
+  String? _purchaseRecipient;
+  String? _purchaseUserName;
 
   static const _labels = [
     'Front Cover',
@@ -114,15 +123,246 @@ class _DigitalPustikaPreviewScreenState
     'Completion',
   ];
 
+  @override
+  void initState() {
+    super.initState();
+
+    // Purchase History se open hone par order ka data API se load hoga.
+    if (AppState.verifiedDigitalPustikaOrderId != null) {
+      _loadPurchasedPustika();
+    }
+  }
+
+  Map<String, dynamic> _asMap(dynamic value) {
+    if (value is Map<String, dynamic>) {
+      return value;
+    }
+
+    if (value is Map) {
+      return Map<String, dynamic>.from(value);
+    }
+
+    return {};
+  }
+
+  int _readInt(dynamic value) {
+    if (value is int) return value;
+
+    return int.tryParse(value?.toString() ?? '') ?? 0;
+  }
+
+  String _readString(dynamic value) {
+    return value?.toString().trim() ?? '';
+  }
+
+  String _firstNonEmpty(List<dynamic> values, {String fallback = ''}) {
+    for (final value in values) {
+      final text = _readString(value);
+
+      if (text.isNotEmpty && text.toLowerCase() != 'null') {
+        return text;
+      }
+    }
+
+    return fallback;
+  }
+
+  Deity _createDeityFromApi(Map<String, dynamic> naam) {
+    final hindiName = _firstNonEmpty(
+      [
+        naam['name_hindi'],
+        naam['name'],
+      ],
+      fallback: 'नाम लेखन',
+    );
+
+    final englishName = _firstNonEmpty(
+      [
+        naam['name'],
+        naam['name_hindi'],
+      ],
+      fallback: 'Naam',
+    );
+
+    return Deity(
+      _readString(naam['id']),
+      hindiName,
+      englishName,
+      '🙏',
+      AppColors.maroon,
+      AppColors.gold,
+    );
+  }
+
+  void _applyPurchasedData(Map<String, dynamic> data) {
+    final sankalp = _asMap(data['sankalp']);
+
+    if (sankalp.isEmpty) {
+      throw Exception(
+        'Purchased order ke saath Sankalp details nahi mili.',
+      );
+    }
+
+    final naam = _asMap(sankalp['naam']);
+
+    if (naam.isEmpty) {
+      throw Exception(
+        'Sankalp ka Naam details server se nahi mila.',
+      );
+    }
+
+    final target = _readInt(sankalp['target_count']);
+
+    if (target <= 0) {
+      throw Exception('Purchased Pustika ka target invalid hai.');
+    }
+
+    final items = data['items'];
+
+    Map<String, dynamic> selectedItem = {};
+
+    if (items is List) {
+      for (final rawItem in items) {
+        final item = _asMap(rawItem);
+
+        if (item.isEmpty) continue;
+
+        selectedItem = item;
+
+        if (item['variant_type']?.toString() == 'digital') {
+          break;
+        }
+      }
+    }
+
+    final metadata = _asMap(selectedItem['metadata']);
+    final customization = _asMap(metadata['customization']);
+
+    final forWhom = _readString(sankalp['for_whom']).toLowerCase();
+    final recipientName = _firstNonEmpty(
+      [
+        sankalp['recipient_name'],
+      ],
+      fallback: AppState.name,
+    );
+
+    final recipient = forWhom == 'myself' || forWhom.isEmpty
+        ? 'मेरे लिए'
+        : '$recipientName के लिए';
+
+    final senderName = _firstNonEmpty(
+      [
+        customization['sender_name'],
+        AppState.name,
+        recipientName,
+      ],
+      fallback: 'NaamVriddhi',
+    );
+
+    final deity = _createDeityFromApi(naam);
+
+    if (!mounted) return;
+
+    setState(() {
+      _purchaseDeity = deity;
+      _purchaseTarget = target;
+      _purchaseRecipient = recipient;
+      _purchaseUserName = senderName;
+      _purchaseError = null;
+    });
+  }
+
+  Future<void> _loadPurchasedPustika() async {
+    final orderId = AppState.verifiedDigitalPustikaOrderId;
+
+    if (orderId == null || orderId <= 0) {
+      return;
+    }
+
+    if (mounted) {
+      setState(() {
+        _isLoadingPurchase = true;
+        _purchaseError = null;
+      });
+    }
+
+    try {
+      final response = await AppServices.checkout.checkAccess(
+        localOrderId: orderId,
+      );
+
+      final canPreview = response['can_preview'] == true ||
+          _asMap(response['data'])['can_preview'] == true;
+
+      if (!canPreview) {
+        throw Exception(
+          response['message']?.toString() ??
+              'Is order ke liye Pustika preview available nahi hai.',
+        );
+      }
+
+      final data = _asMap(response['data']);
+
+      _applyPurchasedData(data);
+    } catch (e) {
+      if (!mounted) return;
+
+      setState(() {
+        _purchaseError = e.toString();
+      });
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isLoadingPurchase = false;
+        });
+      }
+    }
+  }
+
+  Deity? get _currentDeity {
+    return _purchaseDeity ?? AppState.deity;
+  }
+
+  int get _currentTarget {
+    return _purchaseTarget ?? AppState.target;
+  }
+
+  String get _currentRecipient {
+    return _purchaseRecipient ??
+        (AppState.forWhom == 'Myself'
+            ? 'मेरे लिए'
+            : '${AppState.forWhom} के लिए');
+  }
+
+  String get _currentUserName {
+    return _purchaseUserName ?? AppState.name;
+  }
+
   Future<void> _openPdfPreview() async {
     if (_isGeneratingPdf) return;
 
-    final deity = AppState.deity;
+    final orderId = AppState.verifiedDigitalPustikaOrderId;
 
-    if (deity == null || AppState.target <= 0) {
+    if (orderId == null || orderId <= 0) {
       showDemoSnack(
         context,
-        'Please select a Naam and target first.',
+        'Please purchase the Full Digital Pustika first.',
+      );
+      return;
+    }
+
+    if (_isLoadingPurchase) {
+      showDemoSnack(
+        context,
+        'Please wait. Pustika details are loading.',
+      );
+      return;
+    }
+
+    if (_purchaseDeity == null || _currentTarget <= 0) {
+      showDemoSnack(
+        context,
+        'Pustika details load nahi hui. Please retry.',
       );
       return;
     }
@@ -130,17 +370,44 @@ class _DigitalPustikaPreviewScreenState
     setState(() => _isGeneratingPdf = true);
 
     try {
+      // PDF generate karne se pehle server se permission dobara verify.
+      final accessResponse = await AppServices.checkout.checkAccess(
+        localOrderId: orderId,
+      );
+
+      final canPreview = accessResponse['can_preview'] == true ||
+          _asMap(accessResponse['data'])['can_preview'] == true;
+
+      if (!canPreview) {
+        throw Exception(
+          accessResponse['message']?.toString() ??
+              'Purchased Pustika preview is not available.',
+        );
+      }
+
+      final data = _asMap(accessResponse['data']);
+
+      // Latest server response ka Sankalp data use karein.
+      _applyPurchasedData(data);
+
+      final deity = _purchaseDeity;
+
+      if (deity == null || _currentTarget <= 0) {
+        throw Exception('Pustika details are incomplete.');
+      }
+
       await DigitalPustikaPdfService.previewPdf(
         deityName: deity.hi,
-        recipient: AppState.forWhom == 'Myself'
-            ? 'मेरे लिए'
-            : '${AppState.forWhom} के लिए',
-        target: AppState.target,
-        userName: AppState.name,
+        recipient: _currentRecipient,
+        target: _currentTarget,
+        userName: _currentUserName,
       );
     } catch (e) {
       if (mounted) {
-        showDemoSnack(context, 'PDF generation failed: $e');
+        showDemoSnack(
+          context,
+          'Unable to open Pustika PDF. $e',
+        );
       }
     } finally {
       if (mounted) {
@@ -150,12 +417,16 @@ class _DigitalPustikaPreviewScreenState
   }
 
   Widget _big(Deity d) {
+    final target = _currentTarget;
+    final userName = _currentUserName;
+    final recipient = _currentRecipient;
+
     switch (_sel) {
       case 0:
         return PustikaCover(
           deity: d,
-          name: AppState.name,
-          count: AppState.target,
+          name: userName,
+          count: target,
           title: '${d.hi} नाम लेखन पुस्तिका',
         );
 
@@ -175,9 +446,7 @@ class _DigitalPustikaPreviewScreenState
                     ),
                     const SizedBox(height: 10),
                     Text(
-                      AppState.forWhom == 'Myself'
-                          ? 'मेरे लिए'
-                          : '${AppState.forWhom} के लिए',
+                      recipient,
                       style: AppText.hindi(18, c: AppColors.ink),
                     ),
                     const SizedBox(height: 14),
@@ -188,7 +457,7 @@ class _DigitalPustikaPreviewScreenState
                     ),
                     const SizedBox(height: 14),
                     Text(
-                      'प्रेम सहित — ${AppState.name}',
+                      'प्रेम सहित — $userName',
                       textAlign: TextAlign.center,
                       style: AppText.hindi(
                         15,
@@ -208,7 +477,7 @@ class _DigitalPustikaPreviewScreenState
           child: ExampleWritingPageBody(
             deity: d,
             page: 1,
-            totalNaam: AppState.target,
+            totalNaam: target,
           ),
         );
 
@@ -235,14 +504,14 @@ class _DigitalPustikaPreviewScreenState
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      '${fmt(AppState.target)} ${d.hi} Naam',
+                      '${fmt(target)} ${d.hi} Naam',
                       style: AppText.hindi(
                         16,
                         c: AppColors.ink,
                       ),
                     ),
                     Text(
-                      'Completed by ${AppState.name}',
+                      'Completed by $userName',
                       style: AppText.body(
                         12,
                         c: AppColors.muted,
@@ -257,9 +526,84 @@ class _DigitalPustikaPreviewScreenState
     }
   }
 
+  Widget _purchaseLoadingView() {
+    return AspectRatio(
+      aspectRatio: 0.72,
+      child: OrnateFrame(
+        child: Center(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              const CircularProgressIndicator(),
+              const SizedBox(height: 14),
+              Text(
+                'Loading your Pustika...',
+                style: AppText.body(
+                  13,
+                  c: AppColors.maroon,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _purchaseErrorView() {
+    return AspectRatio(
+      aspectRatio: 0.72,
+      child: OrnateFrame(
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(18),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(
+                  Icons.cloud_off_rounded,
+                  size: 42,
+                  color: AppColors.maroon,
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  'Unable to Load Pustika',
+                  textAlign: TextAlign.center,
+                  style: AppText.display(
+                    17,
+                    c: AppColors.maroon,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  _purchaseError ?? 'Please try again.',
+                  textAlign: TextAlign.center,
+                  style: AppText.body(
+                    11.5,
+                    c: AppColors.muted,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                PrimaryButton(
+                  label: 'Retry',
+                  leading: Icons.refresh_rounded,
+                  onTap: _loadPurchasedPustika,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final d = AppState.deity;
+    final d = _currentDeity;
+    final hasPurchaseOrder = AppState.verifiedDigitalPustikaOrderId != null;
+
+    final isPurchaseLoading =
+        hasPurchaseOrder && (_isLoadingPurchase || _purchaseError != null);
 
     return DevScaffold(
       title: 'Digital Pustika Preview',
@@ -279,10 +623,44 @@ class _DigitalPustikaPreviewScreenState
               Expanded(
                 child: SecondaryButton(
                   label: 'Free Preview',
-                  onTap: () => Navigator.pushNamed(
-                    context,
-                    '/example-page',
-                  ),
+                  onTap: () {
+                    if (_isLoadingPurchase) {
+                      showDemoSnack(
+                        context,
+                        'Please wait. Pustika details are loading.',
+                      );
+                      return;
+                    }
+
+                    if (hasPurchaseOrder && _purchaseError != null) {
+                      showDemoSnack(
+                        context,
+                        'Pustika details load nahi hui. Please retry.',
+                      );
+                      return;
+                    }
+
+                    final deity = _currentDeity;
+                    final target = _currentTarget;
+
+                    if (deity == null || target <= 0) {
+                      showDemoSnack(
+                        context,
+                        'Pustika details load nahi hui. Please retry.',
+                      );
+                      return;
+                    }
+
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => ExampleWritingPageScreen(
+                          deity: deity,
+                          totalNaam: target,
+                        ),
+                      ),
+                    );
+                  },
                 ),
               ),
               const SizedBox(width: 12),
@@ -305,7 +683,13 @@ class _DigitalPustikaPreviewScreenState
           Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 250),
-              child: d == null ? _deityNotSelected() : _big(d),
+              child: isPurchaseLoading
+                  ? (_isLoadingPurchase
+                      ? _purchaseLoadingView()
+                      : _purchaseErrorView())
+                  : d == null
+                      ? _deityNotSelected()
+                      : _big(d),
             ),
           ),
           const SizedBox(height: 10),
@@ -349,8 +733,7 @@ class _DigitalPustikaPreviewScreenState
   }
 }
 
-// ───────────────────────── 20. PAYMENT / PRODUCT SELECTION ─────────────────────────
-
+// ───────────────────── 20. PAYMENT / PRODUCT SELECTION ─────────────────────
 class PaymentScreen extends StatefulWidget {
   const PaymentScreen({super.key});
 
@@ -377,6 +760,11 @@ class _PaymentScreenState extends State<PaymentScreen> {
   final _countryController = TextEditingController(text: 'India');
   final _deliveryNotesController = TextEditingController();
 
+  final _senderNameController = TextEditingController();
+  final _dedicationController = TextEditingController();
+
+  final Map<String, String> _selectedCustomization = {};
+
   late final Razorpay _razorpay;
 
   ProductVariantModel? _selectedVariant;
@@ -394,6 +782,13 @@ class _PaymentScreenState extends State<PaymentScreen> {
     (Icons.wallet_rounded, 'Wallets'),
   ];
 
+  static const Map<String, String> _customizationLabels = {
+    'language': 'Book Language',
+    'book_size': 'Book Size',
+    'edition': 'Edition',
+    'cover_design': 'Cover Design',
+  };
+
   @override
   void initState() {
     super.initState();
@@ -401,14 +796,17 @@ class _PaymentScreenState extends State<PaymentScreen> {
     _loadProducts();
 
     _razorpay = Razorpay();
+
     _razorpay.on(
       Razorpay.EVENT_PAYMENT_SUCCESS,
       _handlePaymentSuccess,
     );
+
     _razorpay.on(
       Razorpay.EVENT_PAYMENT_ERROR,
       _handlePaymentError,
     );
+
     _razorpay.on(
       Razorpay.EVENT_EXTERNAL_WALLET,
       _handleExternalWallet,
@@ -433,6 +831,9 @@ class _PaymentScreenState extends State<PaymentScreen> {
     _countryController.dispose();
     _deliveryNotesController.dispose();
 
+    _senderNameController.dispose();
+    _dedicationController.dispose();
+
     super.dispose();
   }
 
@@ -446,12 +847,55 @@ class _PaymentScreenState extends State<PaymentScreen> {
   void _retryLoading() {
     setState(() {
       _selectedVariant = null;
+      _selectedCustomization.clear();
       _loadProducts();
     });
   }
 
+  int _estimatedCustomizationPricePaise(ProductVariantModel variant) {
+    if (_selectedVariant?.id != variant.id) {
+      return 0;
+    }
+
+    final rawOptions = variant.metadata['customization_options'];
+
+    if (rawOptions is! Map) return 0;
+
+    var total = 0;
+
+    for (final entry in _selectedCustomization.entries) {
+      final fieldOptions = rawOptions[entry.key];
+
+      if (fieldOptions is! List) continue;
+
+      for (final rawOption in fieldOptions) {
+        if (rawOption is! Map) continue;
+
+        final option = Map<String, dynamic>.from(rawOption);
+
+        if (option['value']?.toString() == entry.value) {
+          final delta = int.tryParse(
+                option['price_delta_paise']?.toString() ?? '0',
+              ) ??
+              0;
+
+          if (delta > 0) {
+            total += delta;
+          }
+
+          break;
+        }
+      }
+    }
+
+    return total;
+  }
+
   String _price(ProductVariantModel variant) {
-    return '₹${variant.priceRupees.toStringAsFixed(0)}';
+    final estimatedPaise =
+        variant.pricePaise + _estimatedCustomizationPricePaise(variant);
+
+    return '₹${(estimatedPaise / 100).toStringAsFixed(0)}';
   }
 
   String _comparePrice(ProductVariantModel variant) {
@@ -485,6 +929,195 @@ class _PaymentScreenState extends State<PaymentScreen> {
     }
 
     return null;
+  }
+
+  List<Map<String, dynamic>> _customizationOptions(String field) {
+    final rawOptions = _selectedVariant?.metadata['customization_options'];
+
+    if (rawOptions is! Map) {
+      return [];
+    }
+
+    final options = rawOptions[field];
+
+    if (options is! List) {
+      return [];
+    }
+
+    return options
+        .whereType<Map>()
+        .map((item) => Map<String, dynamic>.from(item))
+        .where((item) => (item['value']?.toString() ?? '').isNotEmpty)
+        .toList();
+  }
+
+  bool _isCustomizationRequired(String field) {
+    final requiredFields =
+        _selectedVariant?.metadata['required_customization_fields'];
+
+    if (requiredFields is! List) {
+      return false;
+    }
+
+    return requiredFields.map((item) => item.toString()).contains(field);
+  }
+
+  Widget _buildCustomizationDropdown({
+    required String field,
+    required String label,
+  }) {
+    final options = _customizationOptions(field);
+
+    if (options.isEmpty) {
+      return const SizedBox.shrink();
+    }
+
+    final required = _isCustomizationRequired(field);
+    final currentValue = _selectedCustomization[field];
+
+    final validValue = options.any(
+      (option) => option['value']?.toString() == currentValue,
+    )
+        ? currentValue
+        : null;
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: DropdownButtonFormField<String>(
+        key: ValueKey('pustika_${field}_${_selectedVariant?.id}'),
+        initialValue: validValue,
+        isExpanded: true,
+        decoration: InputDecoration(
+          labelText: required ? '$label *' : label,
+          filled: true,
+          fillColor: AppColors.creamLight,
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 13,
+            vertical: 13,
+          ),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(9),
+            borderSide: BorderSide(color: AppColors.line),
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(9),
+            borderSide: BorderSide(color: AppColors.line),
+          ),
+          focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(9),
+            borderSide: BorderSide(
+              color: AppColors.maroon,
+              width: 1.5,
+            ),
+          ),
+        ),
+        items: options.map((option) {
+          final value = option['value'].toString();
+          final optionLabel = option['label']?.toString() ?? value;
+
+          final extraPaise = int.tryParse(
+                option['price_delta_paise']?.toString() ?? '0',
+              ) ??
+              0;
+
+          final priceLabel = extraPaise > 0
+              ? ' (+₹${(extraPaise / 100).toStringAsFixed(0)})'
+              : '';
+
+          return DropdownMenuItem<String>(
+            value: value,
+            child: Text(
+              '$optionLabel$priceLabel',
+              style: AppText.body(13),
+              overflow: TextOverflow.ellipsis,
+            ),
+          );
+        }).toList(),
+        onChanged: _isProcessing
+            ? null
+            : (value) {
+                setState(() {
+                  if (value == null) {
+                    _selectedCustomization.remove(field);
+                  } else {
+                    _selectedCustomization[field] = value;
+                  }
+                });
+              },
+        validator: (value) {
+          if (required && (value == null || value.isEmpty)) {
+            return 'Please select $label.';
+          }
+
+          return null;
+        },
+      ),
+    );
+  }
+
+  Widget _buildPersonalizationFields() {
+    final hasOptions = _customizationLabels.keys.any(
+      (field) => _customizationOptions(field).isNotEmpty,
+    );
+
+    final requiredFields =
+        _selectedVariant?.metadata['required_customization_fields'];
+
+    final hasMissingConfiguration = requiredFields is List &&
+        requiredFields.any(
+          (field) => _customizationOptions(field.toString()).isEmpty,
+        );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const SizedBox(height: 12),
+        Divider(color: AppColors.line),
+        const SizedBox(height: 12),
+        Text(
+          'Personalize Your Pustika',
+          style: AppText.display(19, c: AppColors.maroon),
+        ),
+        const SizedBox(height: 5),
+        Text(
+          'Customize your book before placing the order.',
+          style: AppText.body(12, c: AppColors.muted),
+        ),
+        const SizedBox(height: 13),
+        for (final entry in _customizationLabels.entries)
+          _buildCustomizationDropdown(
+            field: entry.key,
+            label: entry.value,
+          ),
+        if (!hasOptions)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Text(
+              'Additional book options will appear here once configured.',
+              style: AppText.body(11, c: AppColors.muted),
+            ),
+          ),
+        if (hasMissingConfiguration)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Text(
+              'Some required book options are not configured. Please contact support before ordering.',
+              style: AppText.body(12, c: Colors.red),
+            ),
+          ),
+        _inputField(
+          label: 'From Name (Optional)',
+          controller: _senderNameController,
+          validator: (_) => null,
+        ),
+        _inputField(
+          label: 'Dedication Message (Optional)',
+          controller: _dedicationController,
+          maxLines: 3,
+          validator: (_) => null,
+        ),
+      ],
+    );
   }
 
   Widget _variantCard({
@@ -545,10 +1178,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
                     isDigital
                         ? 'Digital PDF download'
                         : 'Printed copy delivered to your address',
-                    style: AppText.body(
-                      11.5,
-                      c: AppColors.muted,
-                    ),
+                    style: AppText.body(11.5, c: AppColors.muted),
                   ),
                   if (!isDigital) ...[
                     const SizedBox(height: 4),
@@ -582,18 +1212,12 @@ class _PaymentScreenState extends State<PaymentScreen> {
               children: [
                 Text(
                   _price(variant),
-                  style: AppText.display(
-                    20,
-                    c: AppColors.maroon,
-                  ),
+                  style: AppText.display(20, c: AppColors.maroon),
                 ),
                 if (comparePrice.isNotEmpty)
                   Text(
                     comparePrice,
-                    style: AppText.body(
-                      11,
-                      c: AppColors.muted,
-                    ).copyWith(
+                    style: AppText.body(11, c: AppColors.muted).copyWith(
                       decoration: TextDecoration.lineThrough,
                     ),
                   ),
@@ -628,21 +1252,12 @@ class _PaymentScreenState extends State<PaymentScreen> {
         keyboardType: keyboardType,
         maxLines: maxLines,
         validator: validator,
-        style: AppText.body(
-          13,
-          c: AppColors.ink,
-        ),
+        style: AppText.body(13, c: AppColors.ink),
         decoration: InputDecoration(
           labelText: label,
           hintText: hint,
-          labelStyle: AppText.body(
-            12,
-            c: AppColors.muted,
-          ),
-          hintStyle: AppText.body(
-            12,
-            c: AppColors.muted,
-          ),
+          labelStyle: AppText.body(12, c: AppColors.muted),
+          hintStyle: AppText.body(12, c: AppColors.muted),
           filled: true,
           fillColor: AppColors.creamLight,
           contentPadding: const EdgeInsets.symmetric(
@@ -692,18 +1307,12 @@ class _PaymentScreenState extends State<PaymentScreen> {
           const SizedBox(height: 22),
           Text(
             'Customer Details',
-            style: AppText.display(
-              19,
-              c: AppColors.maroon,
-            ),
+            style: AppText.display(19, c: AppColors.maroon),
           ),
           const SizedBox(height: 5),
           Text(
             'Enter the details for your order.',
-            style: AppText.body(
-              12,
-              c: AppColors.muted,
-            ),
+            style: AppText.body(12, c: AppColors.muted),
           ),
           const SizedBox(height: 13),
           _inputField(
@@ -744,23 +1353,18 @@ class _PaymentScreenState extends State<PaymentScreen> {
             },
           ),
           if (isPhysical) ...[
+            _buildPersonalizationFields(),
             const SizedBox(height: 12),
             Divider(color: AppColors.line),
             const SizedBox(height: 12),
             Text(
               'Shipping Address',
-              style: AppText.display(
-                19,
-                c: AppColors.maroon,
-              ),
+              style: AppText.display(19, c: AppColors.maroon),
             ),
             const SizedBox(height: 5),
             Text(
               'Required for delivery of your printed Pustika.',
-              style: AppText.body(
-                12,
-                c: AppColors.muted,
-              ),
+              style: AppText.body(12, c: AppColors.muted),
             ),
             const SizedBox(height: 13),
             _inputField(
@@ -833,10 +1437,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
         const SizedBox(height: 20),
         Text(
           'Available Payment Methods',
-          style: AppText.display(
-            17,
-            c: AppColors.maroon,
-          ),
+          style: AppText.display(17, c: AppColors.maroon),
         ),
         const SizedBox(height: 10),
         Wrap(
@@ -857,11 +1458,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Icon(
-                      method.$1,
-                      color: AppColors.maroon,
-                      size: 18,
-                    ),
+                    Icon(method.$1, color: AppColors.maroon, size: 18),
                     const SizedBox(width: 6),
                     Text(
                       method.$2,
@@ -888,10 +1485,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
             Expanded(
               child: Text(
                 'Secure payment powered by Razorpay. Choose your payment method during checkout.',
-                style: AppText.body(
-                  11,
-                  c: AppColors.muted,
-                ),
+                style: AppText.body(11, c: AppColors.muted),
               ),
             ),
           ],
@@ -939,10 +1533,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
             children: [
               Text(
                 product.name,
-                style: AppText.display(
-                  18,
-                  c: AppColors.maroon,
-                ),
+                style: AppText.display(18, c: AppColors.maroon),
               ),
               const SizedBox(height: 14),
               Row(
@@ -1005,18 +1596,12 @@ class _PaymentScreenState extends State<PaymentScreen> {
         const SizedBox(height: 20),
         Text(
           'Choose Your Pustika',
-          style: AppText.display(
-            19,
-            c: AppColors.maroon,
-          ),
+          style: AppText.display(19, c: AppColors.maroon),
         ),
         const SizedBox(height: 5),
         Text(
           'Select digital or printed Pustika.',
-          style: AppText.body(
-            12,
-            c: AppColors.muted,
-          ),
+          style: AppText.body(12, c: AppColors.muted),
         ),
         const SizedBox(height: 12),
         if (digital != null)
@@ -1026,6 +1611,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
             onTap: () {
               setState(() {
                 _selectedVariant = digital;
+                _selectedCustomization.clear();
               });
             },
           ),
@@ -1036,16 +1622,14 @@ class _PaymentScreenState extends State<PaymentScreen> {
             onTap: () {
               setState(() {
                 _selectedVariant = physical;
+                _selectedCustomization.clear();
               });
             },
           ),
         if (digital == null && physical == null)
           Text(
             'No active product variants available.',
-            style: AppText.body(
-              12,
-              c: AppColors.muted,
-            ),
+            style: AppText.body(12, c: AppColors.muted),
           ),
         if (selected != null) ...[
           const SizedBox(height: 8),
@@ -1065,10 +1649,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
                 ),
                 Text(
                   _price(selected),
-                  style: AppText.display(
-                    22,
-                    c: AppColors.maroon,
-                  ),
+                  style: AppText.display(22, c: AppColors.maroon),
                 ),
               ],
             ),
@@ -1094,6 +1675,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
 
   int _readInt(dynamic value) {
     if (value is int) return value;
+
     return int.tryParse(value?.toString() ?? '') ?? 0;
   }
 
@@ -1121,7 +1703,6 @@ class _PaymentScreenState extends State<PaymentScreen> {
 
     final customerName = _customerNameController.text.trim();
     final customerPhone = _customerPhoneController.text.trim();
-
     final recipientName = _recipientNameController.text.trim();
 
     return {
@@ -1138,6 +1719,20 @@ class _PaymentScreenState extends State<PaymentScreen> {
     };
   }
 
+  Map<String, dynamic>? _buildCustomizationPayload(
+    ProductVariantModel variant,
+  ) {
+    if (!variant.isPhysical) {
+      return null;
+    }
+
+    return {
+      ..._selectedCustomization,
+      'sender_name': _senderNameController.text.trim(),
+      'dedication': _dedicationController.text.trim(),
+    };
+  }
+
   Future<void> _startCheckout(
     AsyncSnapshot<ProductCatalogResponse> snapshot,
   ) async {
@@ -1148,7 +1743,6 @@ class _PaymentScreenState extends State<PaymentScreen> {
       return;
     }
 
-    // Validate form safely.
     final formState = _formKey.currentState;
 
     if (formState == null) {
@@ -1193,13 +1787,36 @@ class _PaymentScreenState extends State<PaymentScreen> {
       return;
     }
 
+    final requiredFields =
+        latestVariant.metadata['required_customization_fields'];
+
+    if (latestVariant.isPhysical && requiredFields is List) {
+      for (final field in requiredFields) {
+        final fieldName = field.toString();
+        final options = _customizationOptions(fieldName);
+
+        if (options.isEmpty) {
+          _showMessage(
+            'The $fieldName options are not configured yet. Please try again later.',
+          );
+          return;
+        }
+
+        if (!_selectedCustomization.containsKey(fieldName)) {
+          _showMessage(
+            'Please select ${_customizationLabels[fieldName] ?? fieldName}.',
+          );
+          return;
+        }
+      }
+    }
+
     setState(() {
       _selectedVariant = latestVariant;
       _isProcessing = true;
     });
 
     try {
-      // Step 1: Create local order in Laravel.
       debugPrint('CHECKOUT STEP 1: Creating local order...');
 
       final orderResponse = await AppServices.checkout.createOrder(
@@ -1209,6 +1826,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
         customerPhone: _customerPhoneController.text.trim(),
         customerEmail: _customerEmailController.text.trim(),
         shippingAddress: _buildShippingAddress(),
+        customization: _buildCustomizationPayload(latestVariant),
       );
 
       if (orderResponse['status'] != true) {
@@ -1233,7 +1851,6 @@ class _PaymentScreenState extends State<PaymentScreen> {
       debugPrint('LOCAL ORDER CREATED: $localOrderId');
       debugPrint('ORDER NUMBER: $_pendingOrderNumber');
 
-      // Step 2: Create Razorpay order on Laravel.
       debugPrint('CHECKOUT STEP 2: Creating Razorpay order...');
 
       final paymentResponse = await AppServices.checkout.createRazorpayOrder(
@@ -1268,7 +1885,6 @@ class _PaymentScreenState extends State<PaymentScreen> {
 
       _pendingRazorpayOrderId = razorpayOrderId;
 
-      // Step 3: Open Razorpay Checkout.
       debugPrint('CHECKOUT STEP 3: Opening Razorpay Checkout...');
       debugPrint('RAZORPAY ORDER ID: $razorpayOrderId');
 
@@ -1293,8 +1909,6 @@ class _PaymentScreenState extends State<PaymentScreen> {
           'color': '#7B1113',
         },
       });
-
-      // Processing remains true until Razorpay callback.
     } on DioException catch (e) {
       debugPrint('========== CHECKOUT API ERROR ==========');
       debugPrint('METHOD: ${e.requestOptions.method}');
@@ -1337,7 +1951,6 @@ class _PaymentScreenState extends State<PaymentScreen> {
     final razorpayOrderId = response.orderId ?? '';
     final signature = response.signature ?? '';
 
-    // Step 1: Validate callback details and pending order.
     if (_pendingLocalOrderId == null ||
         _pendingRazorpayOrderId == null ||
         paymentId.isEmpty ||
@@ -1364,7 +1977,6 @@ class _PaymentScreenState extends State<PaymentScreen> {
     }
 
     try {
-      // Step 2: Verify payment with Laravel backend.
       final verifyResponse = await AppServices.checkout.verifyPayment(
         localOrderId: _pendingLocalOrderId!,
         razorpayOrderId: razorpayOrderId,
@@ -1379,19 +1991,12 @@ class _PaymentScreenState extends State<PaymentScreen> {
         );
       }
 
-      // Step 3: Read the actual Laravel response structure.
-      // Laravel returns data.order_status and data.payment_status.
       final data = _asMap(verifyResponse['data']);
 
-      final orderStatus = _readString(
-        data['order_status'],
-      ).toLowerCase();
+      final orderStatus = _readString(data['order_status']).toLowerCase();
 
-      final paymentStatus = _readString(
-        data['payment_status'],
-      ).toLowerCase();
+      final paymentStatus = _readString(data['payment_status']).toLowerCase();
 
-      // Step 4: Confirm both order and payment status.
       final orderConfirmed = orderStatus == 'paid';
       final paymentConfirmed = paymentStatus == 'captured';
 
@@ -1403,13 +2008,14 @@ class _PaymentScreenState extends State<PaymentScreen> {
         );
       }
 
+      AppState.verifiedDigitalPustikaOrderId = _pendingLocalOrderId;
+
       if (!mounted) return;
 
       setState(() {
         _isProcessing = false;
       });
 
-      // Step 5: Show success only after server verification.
       await showDialog<void>(
         context: context,
         barrierDismissible: false,
@@ -1428,10 +2034,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
                 Expanded(
                   child: Text(
                     'Payment Verified',
-                    style: AppText.display(
-                      19,
-                      c: AppColors.maroon,
-                    ),
+                    style: AppText.display(19, c: AppColors.maroon),
                   ),
                 ),
               ],
@@ -1456,10 +2059,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
                 const SizedBox(height: 5),
                 Text(
                   'Payment ID: $paymentId',
-                  style: AppText.body(
-                    11,
-                    c: AppColors.muted,
-                  ),
+                  style: AppText.body(11, c: AppColors.muted),
                 ),
               ],
             ),
@@ -1504,7 +2104,15 @@ class _PaymentScreenState extends State<PaymentScreen> {
       });
     }
 
-    final message = response.message?.trim();
+    final rawMessage = response.message?.trim() ?? '';
+
+    final hasUsefulMessage = rawMessage.isNotEmpty &&
+        rawMessage.toLowerCase() != 'undefined' &&
+        rawMessage.toLowerCase() != 'null';
+
+    final displayMessage = hasUsefulMessage
+        ? rawMessage
+        : 'You cancelled the payment or the selected payment method was not completed.';
 
     showDialog<void>(
       context: context,
@@ -1516,18 +2124,12 @@ class _PaymentScreenState extends State<PaymentScreen> {
           ),
           title: Row(
             children: [
-              const Icon(
-                Icons.cancel_rounded,
-                color: Colors.red,
-              ),
+              const Icon(Icons.cancel_rounded, color: Colors.red),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
                   'Payment Not Completed',
-                  style: AppText.display(
-                    19,
-                    c: AppColors.maroon,
-                  ),
+                  style: AppText.display(19, c: AppColors.maroon),
                 ),
               ),
             ],
@@ -1537,35 +2139,18 @@ class _PaymentScreenState extends State<PaymentScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'Your payment could not be completed. No successful payment confirmation was received.',
+                'Your payment was not completed.',
                 style: AppText.body(13),
               ),
-              if (message != null && message.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                Text(
-                  'Payment Details:',
-                  style: AppText.body(
-                    12,
-                    w: FontWeight.w700,
-                    c: AppColors.maroon,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  message,
-                  style: AppText.body(
-                    12,
-                    c: AppColors.muted,
-                  ),
-                ),
-              ],
+              const SizedBox(height: 10),
+              Text(
+                displayMessage,
+                style: AppText.body(12, c: AppColors.muted),
+              ),
               const SizedBox(height: 12),
               Text(
-                'If money was deducted from your account, please do not retry immediately. Contact support with your order details.',
-                style: AppText.body(
-                  12,
-                  c: AppColors.muted,
-                ),
+                'If money was deducted from your account, please check your bank or wallet transaction status before trying again.',
+                style: AppText.body(12, c: AppColors.muted),
               ),
             ],
           ),
@@ -1620,10 +2205,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
               Expanded(
                 child: Text(
                   'External Wallet Selected',
-                  style: AppText.display(
-                    19,
-                    c: AppColors.maroon,
-                  ),
+                  style: AppText.display(19, c: AppColors.maroon),
                 ),
               ),
             ],
@@ -1644,10 +2226,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
               const SizedBox(height: 12),
               Text(
                 'Your order will be confirmed only after successful payment verification by our server.',
-                style: AppText.body(
-                  12,
-                  c: AppColors.muted,
-                ),
+                style: AppText.body(12, c: AppColors.muted),
               ),
             ],
           ),
@@ -1723,10 +2302,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
                   Text(
                     snapshot.error.toString(),
                     textAlign: TextAlign.center,
-                    style: AppText.body(
-                      11,
-                      c: AppColors.muted,
-                    ),
+                    style: AppText.body(11, c: AppColors.muted),
                   ),
                   const SizedBox(height: 14),
                   PrimaryButton(
@@ -1750,28 +2326,210 @@ class _PaymentScreenState extends State<PaymentScreen> {
   }
 }
 
-// ───────────────────────── 21. PURCHASES / DOWNLOADS ─────────────────────────
-
-class PurchasesScreen extends StatelessWidget {
+// ─────────────────────── 21. PURCHASE HISTORY ───────────────────────
+class PurchasesScreen extends StatefulWidget {
   const PurchasesScreen({super.key});
 
-  Widget _item(
+  @override
+  State<PurchasesScreen> createState() => _PurchasesScreenState();
+}
+
+class _PurchasesScreenState extends State<PurchasesScreen> {
+  bool _isLoading = true;
+  String? _error;
+  List<Map<String, dynamic>> _orders = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _loadOrders();
+  }
+
+  Future<void> _loadOrders() async {
+    if (mounted) {
+      setState(() {
+        _isLoading = true;
+        _error = null;
+      });
+    }
+
+    try {
+      final response = await AppServices.checkout.getOrders();
+
+      final data = response['data'];
+      final rawOrders = data is Map ? data['data'] : null;
+
+      if (rawOrders is! List) {
+        throw Exception('Invalid purchase history response.');
+      }
+
+      final orders = rawOrders
+          .whereType<Map>()
+          .map((item) => Map<String, dynamic>.from(item))
+          .toList();
+
+      if (!mounted) return;
+
+      setState(() {
+        _orders = orders;
+        _isLoading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+
+      setState(() {
+        _error = 'Purchase history load nahi ho saki.';
+        _isLoading = false;
+      });
+    }
+  }
+
+  String _formatDate(dynamic value) {
+    if (value == null) return 'Date unavailable';
+
+    final date = DateTime.tryParse(value.toString());
+
+    if (date == null) return 'Date unavailable';
+
+    final local = date.toLocal();
+
+    return '${local.day.toString().padLeft(2, '0')}/'
+        '${local.month.toString().padLeft(2, '0')}/'
+        '${local.year}';
+  }
+
+  String _formatAmount(dynamic value) {
+    final amount = (value as num?)?.toDouble() ?? 0;
+    return '₹${amount.toStringAsFixed(2).replaceAll('.00', '')}';
+  }
+
+  bool _isPaid(Map<String, dynamic> order) {
+    final payment = order['payment'];
+
+    return order['status'] == 'paid' &&
+        payment is Map &&
+        payment['status'] == 'captured';
+  }
+
+  bool _hasDigitalProduct(Map<String, dynamic> order) {
+    final items = order['items'];
+
+    if (items is! List) return false;
+
+    return items.any(
+      (item) => item is Map && item['variant_type']?.toString() == 'digital',
+    );
+  }
+
+  bool _hasPustikaProduct(Map<String, dynamic> order) {
+    final items = order['items'];
+
+    if (items is! List) return false;
+
+    return items.any((item) {
+      if (item is! Map) return false;
+
+      final type = item['variant_type']?.toString().toLowerCase();
+
+      return type == 'digital' || type == 'physical';
+    });
+  }
+
+  String _productTitle(Map<String, dynamic> order) {
+    final items = order['items'];
+
+    if (items is List && items.isNotEmpty && items.first is Map) {
+      final item = items.first as Map;
+
+      return item['variant_name']?.toString() ??
+          item['product_name']?.toString() ??
+          'Naam Pustika';
+    }
+
+    return 'Naam Pustika';
+  }
+
+  String _statusLabel(Map<String, dynamic> order) {
+    final status = order['status']?.toString() ?? 'unknown';
+
+    switch (status) {
+      case 'paid':
+        return 'Paid';
+      case 'pending_payment':
+        return 'Payment Pending';
+      case 'cancelled':
+        return 'Cancelled';
+      case 'failed':
+        return 'Failed';
+      default:
+        return status.replaceAll('_', ' ');
+    }
+  }
+
+  Color _statusColor(Map<String, dynamic> order) {
+    if (_isPaid(order)) {
+      return Colors.green;
+    }
+
+    if (order['status'] == 'pending_payment') {
+      return Colors.orange;
+    }
+
+    return AppColors.muted;
+  }
+
+  void _openDigitalPustika(
     BuildContext context,
-    String title,
-    String sub,
-    String date,
-    int miniStyle,
+    Map<String, dynamic> order,
   ) {
+    // UI par paid order check. Actual preview permission server verify karega.
+    if (!_isPaid(order) || !_hasPustikaProduct(order)) {
+      showDemoSnack(
+        context,
+        'Paid Pustika order required.',
+      );
+      return;
+    }
+
+    final orderId = order['id'];
+
+    if (orderId is! num) {
+      showDemoSnack(context, 'Invalid purchase order.');
+      return;
+    }
+
+    AppState.verifiedDigitalPustikaOrderId = orderId.toInt();
+
+    Navigator.pushNamed(context, '/digital-pustika');
+  }
+
+  Widget _orderCard(
+    BuildContext context,
+    Map<String, dynamic> order,
+    int index,
+  ) {
+    final digital = _hasDigitalProduct(order);
+    final hasPustika = _hasPustikaProduct(order);
+    final paid = _isPaid(order);
+
+    final orderNumber = order['order_number']?.toString() ?? '';
+    final amount = _formatAmount(order['total_rupees']);
+    final date = _formatDate(order['created_at']);
+
+    final itemCount =
+        order['items'] is List ? (order['items'] as List).length : 0;
+
     return DevCard(
       margin: const EdgeInsets.only(bottom: 14),
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
               SizedBox(
                 width: 56,
                 height: 72,
-                child: MiniPage(style: miniStyle),
+                child: MiniPage(style: digital ? 1 : 0),
               ),
               const SizedBox(width: 14),
               Expanded(
@@ -1779,10 +2537,18 @@ class PurchasesScreen extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      title,
+                      _productTitle(order),
                       style: AppText.body(14, w: FontWeight.w600),
                     ),
-                    Text(sub, style: AppText.body(12.5)),
+                    const SizedBox(height: 4),
+                    Text(
+                      digital ? 'Digital Product' : 'Physical Product',
+                      style: AppText.body(12.5),
+                    ),
+                    Text(
+                      'Order: $orderNumber',
+                      style: AppText.body(10.5, c: AppColors.muted),
+                    ),
                     Text(
                       'Purchased: $date',
                       style: AppText.body(11, c: AppColors.muted),
@@ -1794,58 +2560,145 @@ class PurchasesScreen extends StatelessWidget {
           ),
           const SizedBox(height: 12),
           Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Expanded(
-                child: SecondaryButton(
-                  label: 'View',
-                  onTap: () => Navigator.pushNamed(context, '/digital-pustika'),
-                ),
+              Text(
+                amount,
+                style: AppText.body(16, w: FontWeight.w700),
               ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: PrimaryButton(
-                  label: 'Download',
-                  onTap: () =>
-                      showDemoSnack(context, 'Download started (demo)'),
+              Text(
+                _statusLabel(order),
+                style: AppText.body(
+                  12,
+                  w: FontWeight.w600,
+                  c: _statusColor(order),
                 ),
               ),
             ],
           ),
+          const SizedBox(height: 4),
+          Text(
+            '$itemCount item(s)',
+            style: AppText.body(11, c: AppColors.muted),
+          ),
+          const SizedBox(height: 12),
+          if (hasPustika && paid)
+            SizedBox(
+              width: double.infinity,
+              child: PrimaryButton(
+                label: 'View Digital Pustika',
+                onTap: () => _openDigitalPustika(context, order),
+              ),
+            )
+          else if (hasPustika && !paid)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: AppColors.cream,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Text(
+                'Payment complete hone ke baad access available hoga.',
+                style: AppText.body(12),
+                textAlign: TextAlign.center,
+              ),
+            )
+          else
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: AppColors.cream,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Text(
+                'Physical order successfully paid.',
+                style: AppText.body(12),
+                textAlign: TextAlign.center,
+              ),
+            ),
         ],
       ),
+    );
+  }
+
+  Widget _emptyState() {
+    return ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      children: [
+        const SizedBox(height: 100),
+        Icon(
+          Icons.receipt_long_outlined,
+          size: 55,
+          color: AppColors.muted,
+        ),
+        const SizedBox(height: 16),
+        Center(
+          child: Text(
+            'No purchases yet',
+            style: AppText.body(16, w: FontWeight.w600),
+          ),
+        ),
+        const SizedBox(height: 8),
+        Center(
+          child: Text(
+            'Your purchased products will appear here.',
+            style: AppText.body(12, c: AppColors.muted),
+          ),
+        ),
+      ],
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final d = AppState.deity;
-
     return DevScaffold(
       title: 'My Digital Products',
-      body: Column(
-        children: [
-          const SizedBox(height: 6),
-          _item(
-            context,
-            '${d?.en ?? 'Naam'} Naam Pustika',
-            '${fmt(AppState.target)} Naam',
-            '10 Oct 2026',
-            1,
-          ),
-          _item(
-            context,
-            'Completion Certificate',
-            '${fmt(AppState.target)} Naam',
-            '10 Oct 2026',
-            0,
-          ),
-        ],
-      ),
+      scroll: false,
+      body: _isLoading
+          ? const Center(
+              child: CircularProgressIndicator(),
+            )
+          : _error != null
+              ? Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(_error!),
+                      const SizedBox(height: 12),
+                      PrimaryButton(
+                        label: 'Retry',
+                        onTap: _loadOrders,
+                      ),
+                    ],
+                  ),
+                )
+              : RefreshIndicator(
+                  onRefresh: _loadOrders,
+                  child: _orders.isEmpty
+                      ? _emptyState()
+                      : ListView.builder(
+                          physics: const AlwaysScrollableScrollPhysics(),
+                          padding: const EdgeInsets.only(
+                            top: 10,
+                            bottom: 24,
+                          ),
+                          itemCount: _orders.length,
+                          itemBuilder: (context, index) {
+                            return _orderCard(
+                              context,
+                              _orders[index],
+                              index,
+                            );
+                          },
+                        ),
+                ),
     );
   }
 }
 
-// ───────────────────────── 22. SHARE CARD ─────────────────────────
+// ─────────────────────────── 22. SHARE CARD ───────────────────────────
 
 class ShareCardScreen extends StatefulWidget {
   const ShareCardScreen({super.key});
@@ -1945,13 +2798,13 @@ class _ShareCardScreenState extends State<ShareCardScreen> {
         ShareParams(
           title: 'My Naam Completion Card',
           text: '''
-          I have completed my Naam Lekhan Sankalp! 🙏
+I have completed my Naam Lekhan Sankalp! 🙏
 
-          Start your own Naam Lekhan journey with NaamVriddhi.
+Start your own Naam Lekhan journey with NaamVriddhi.
 
-          📲 Download NaamVriddhi App:
-          https://play.google.com/store/apps/details?id=YOUR_PACKAGE_NAME
-          ''',
+📲 Download NaamVriddhi App:
+https://play.google.com/store/apps/details?id=YOUR_PACKAGE_NAME
+''',
           files: [imageFile],
         ),
       );
@@ -2086,10 +2939,7 @@ class _ShareCardScreenState extends State<ShareCardScreen> {
             const SizedBox(height: 8),
             Text(
               'Please wait...',
-              style: AppText.body(
-                12,
-                c: AppColors.muted,
-              ),
+              style: AppText.body(12, c: AppColors.muted),
             ),
           ],
         ],
@@ -2098,7 +2948,7 @@ class _ShareCardScreenState extends State<ShareCardScreen> {
   }
 }
 
-// ───────────────────────── 25. EXAMPLE WRITING PAGE ─────────────────────────
+// ─────────────────────── 25. EXAMPLE WRITING PAGE ───────────────────────
 
 class ExampleWritingPageBody extends StatelessWidget {
   final Deity deity;
@@ -2131,7 +2981,10 @@ class ExampleWritingPageBody extends StatelessWidget {
           children: [
             Text(
               'श्री ${deity.hi}',
-              style: AppText.hindi(16, c: AppColors.maroon),
+              style: AppText.hindi(
+                16,
+                c: AppColors.maroon,
+              ),
             ),
             const SizedBox(height: 4),
             Expanded(
@@ -2171,7 +3024,14 @@ class ExampleWritingPageBody extends StatelessWidget {
 }
 
 class ExampleWritingPageScreen extends StatefulWidget {
-  const ExampleWritingPageScreen({super.key});
+  final Deity? deity;
+  final int? totalNaam;
+
+  const ExampleWritingPageScreen({
+    super.key,
+    this.deity,
+    this.totalNaam,
+  });
 
   @override
   State<ExampleWritingPageScreen> createState() =>
@@ -2181,8 +3041,12 @@ class ExampleWritingPageScreen extends StatefulWidget {
 class _ExampleWritingPageScreenState extends State<ExampleWritingPageScreen> {
   int _page = 1;
 
+  int get _effectiveTarget => widget.totalNaam ?? AppState.target;
+
+  Deity? get _effectiveDeity => widget.deity ?? AppState.deity;
+
   int get _totalPages {
-    final target = AppState.target;
+    final target = _effectiveTarget;
     if (target <= 0) return 1;
 
     return (target + 35) ~/ 36;
@@ -2206,7 +3070,7 @@ class _ExampleWritingPageScreenState extends State<ExampleWritingPageScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final d = AppState.deity;
+    final d = _effectiveDeity;
 
     return DevScaffold(
       title: 'Example Writing Page',
@@ -2220,7 +3084,7 @@ class _ExampleWritingPageScreenState extends State<ExampleWritingPageScreen> {
                   child: ExampleWritingPageBody(
                     deity: d,
                     page: _page,
-                    totalNaam: AppState.target,
+                    totalNaam: _effectiveTarget,
                   ),
                 ),
                 const SizedBox(height: 12),

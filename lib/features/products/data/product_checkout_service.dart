@@ -7,7 +7,7 @@ class ProductCheckoutService {
 
   final Dio _dio;
 
-  /// Step 1: Create a product order in Laravel.
+  /// Create a product order in Laravel.
   Future<Map<String, dynamic>> createOrder({
     required int productVariantId,
     required int sankalpId,
@@ -15,6 +15,7 @@ class ProductCheckoutService {
     required String customerPhone,
     String? customerEmail,
     Map<String, dynamic>? shippingAddress,
+    Map<String, dynamic>? customization,
     int quantity = 1,
   }) async {
     final payload = <String, dynamic>{
@@ -26,28 +27,37 @@ class ProductCheckoutService {
       if (customerEmail != null && customerEmail.trim().isNotEmpty)
         'customer_email': customerEmail.trim(),
       if (shippingAddress != null) 'shipping_address': shippingAddress,
+      if (customization != null && customization.isNotEmpty)
+        'customization': customization,
     };
 
-    final response = await _dio.post(
+    final response = await _dio.post('orders', data: payload);
+
+    return _asMap(response.data);
+  }
+
+  /// Fetch authenticated user's purchase history.
+  Future<Map<String, dynamic>> getOrders({
+    int page = 1,
+  }) async {
+    final response = await _dio.get(
       'orders',
-      data: payload,
+      queryParameters: {'page': page},
     );
 
     return _asMap(response.data);
   }
 
-  /// Step 2: Create a Razorpay order for the local Laravel order.
+  /// Create a Razorpay order for an existing local order.
   Future<Map<String, dynamic>> createRazorpayOrder({
     required int localOrderId,
   }) async {
-    final response = await _dio.post(
-      'orders/$localOrderId/payment',
-    );
+    final response = await _dio.post('orders/$localOrderId/payment');
 
     return _asMap(response.data);
   }
 
-  /// Step 3: Verify Razorpay payment on Laravel.
+  /// Verify Razorpay payment with Laravel.
   Future<Map<String, dynamic>> verifyPayment({
     required int localOrderId,
     required String razorpayOrderId,
@@ -63,6 +73,15 @@ class ProductCheckoutService {
         'razorpay_signature': razorpaySignature,
       },
     );
+
+    return _asMap(response.data);
+  }
+
+  /// Check whether the authenticated user can access a digital order.
+  Future<Map<String, dynamic>> checkAccess({
+    required int localOrderId,
+  }) async {
+    final response = await _dio.get('orders/$localOrderId/access');
 
     return _asMap(response.data);
   }

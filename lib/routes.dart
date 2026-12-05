@@ -9,6 +9,7 @@ import 'screens/pustika_screens.dart';
 import 'screens/sankalp_setup_screens.dart';
 import 'screens/settings_screens.dart';
 import 'screens/writing_screens.dart';
+import 'features/pro/presentation/pro_subscription_screen.dart';
 
 // CMS Pages
 import 'features/pages/presentation/screens/cms_page_screen.dart';
@@ -77,6 +78,8 @@ final List<ScreenEntry> screenList = [
 
 final Map<String, WidgetBuilder> appRoutes = {
   for (final s in screenList) s.route: s.builder,
+
+  '/pro': (_) => const ProSubscriptionScreen(),
 
   '/gallery': (_) => const GalleryScreen(),
 

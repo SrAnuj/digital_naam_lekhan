@@ -9,6 +9,9 @@ class ProductVariantModel {
   final int? stockQuantity;
   final bool trackInventory;
 
+  // Product configuration received from Laravel.
+  final Map<String, dynamic> metadata;
+
   const ProductVariantModel({
     required this.id,
     required this.name,
@@ -19,6 +22,7 @@ class ProductVariantModel {
     required this.currency,
     this.stockQuantity,
     required this.trackInventory,
+    this.metadata = const <String, dynamic>{},
   });
 
   factory ProductVariantModel.fromJson(Map<String, dynamic> json) {
@@ -36,6 +40,7 @@ class ProductVariantModel {
           ? null
           : _toInt(json['stock_quantity']),
       trackInventory: _toBool(json['track_inventory']),
+      metadata: _toMap(json['metadata']),
     );
   }
 
@@ -53,6 +58,11 @@ class ProductVariantModel {
   bool get isOutOfStock {
     return trackInventory && stockQuantity != null && stockQuantity! <= 0;
   }
+
+  // Convenient access to common metadata fields.
+  String? get format => metadata['format']?.toString();
+
+  String? get deliveryType => metadata['delivery_type']?.toString();
 }
 
 class ProductModel {
@@ -162,4 +172,16 @@ int _toInt(dynamic value) {
 
 bool _toBool(dynamic value) {
   return value == true || value == 1 || value == '1';
+}
+
+Map<String, dynamic> _toMap(dynamic value) {
+  if (value is Map<String, dynamic>) {
+    return value;
+  }
+
+  if (value is Map) {
+    return Map<String, dynamic>.from(value);
+  }
+
+  return <String, dynamic>{};
 }

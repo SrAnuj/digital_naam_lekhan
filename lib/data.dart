@@ -61,6 +61,9 @@ class AppState {
   // Created Sankalp
   static int? createdSankalpId;
 
+  // Verified Digital Pustika purchase
+  static int? verifiedDigitalPustikaOrderId;
+
   // Daily summary API state
   static bool isDailySummaryLoading = false;
   static bool hasDailySummaryLoaded = false;
