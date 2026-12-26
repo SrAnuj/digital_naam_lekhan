@@ -1,4 +1,5 @@
-package com.example.digital_naam_lekhan
+
+package com.premierwebtech.vridhinaamjap
 
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -26,7 +27,7 @@ class MainActivity : FlutterActivity() {
                     val bytes = call.argument<ByteArray>("bytes")
                     val targetPackage = call.argument<String>("packageName")
                     val caption = call.argument<String>("caption")
-                        ?: "I completed my Naam Lekhan Sankalp! 🙏"
+                        ?: "I completed my Vridhi Naam Jap Sankalp! 🙏"
 
                     if (bytes == null || targetPackage.isNullOrBlank()) {
                         result.error(

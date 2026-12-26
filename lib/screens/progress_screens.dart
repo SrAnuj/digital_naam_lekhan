@@ -1255,6 +1255,12 @@ class _MySankalpsScreenState extends State<MySankalpsScreen> {
 
     final sankalpId = _intValue(sankalp['id']);
 
+    // Family linkage returned by GET /user-sankalps API.
+    final familyLink = _safeMap(sankalp['family_link']);
+
+    final hasFamilyLink =
+        familyLink.isNotEmpty && familyLink['family_id'] != null;
+
     return _SankalpCard(
       sankalpId: sankalpId,
       title: title,
@@ -1263,6 +1269,10 @@ class _MySankalpsScreenState extends State<MySankalpsScreen> {
       total: safeTotal,
       percentage: percentage,
       isCompleted: isCompleted,
+
+      // Family information (null when Sankalp is not linked).
+      familyLink: hasFamilyLink ? familyLink : null,
+
       onOpen: () {
         if (sankalpId <= 0) {
           showDemoSnack(
@@ -1401,6 +1411,9 @@ class _SankalpCard extends StatefulWidget {
   final bool isCompleted;
   final VoidCallback onOpen;
 
+  // Family linkage information from API.
+  final Map<String, dynamic>? familyLink;
+
   const _SankalpCard({
     required this.sankalpId,
     required this.title,
@@ -1410,6 +1423,7 @@ class _SankalpCard extends StatefulWidget {
     required this.percentage,
     required this.isCompleted,
     required this.onOpen,
+    this.familyLink,
   });
 
   @override
@@ -1449,6 +1463,101 @@ class _SankalpCardState extends State<_SankalpCard> {
     }
 
     return null;
+  }
+
+  // Family linked information.
+  Widget _familyLinkSection() {
+    final family = widget.familyLink;
+
+    if (family == null || family.isEmpty) {
+      return const SizedBox.shrink();
+    }
+
+    final familyName = family['family_name']?.toString().trim() ?? 'Family';
+
+    final role = family['role']?.toString().toLowerCase() ?? '';
+
+    final roleLabel = role == 'owner'
+        ? 'Family Owner'
+        : role == 'member'
+            ? 'Family Member'
+            : 'Family Participant';
+
+    final familyTarget = _readInt(family['family_target_count']) ?? 0;
+
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(top: 12),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppColors.gold.withValues(alpha: 0.10),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: AppColors.gold.withValues(alpha: 0.45),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(
+                Icons.groups_rounded,
+                color: AppColors.maroon,
+                size: 21,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Linked to $familyName',
+                  style: AppText.body(
+                    13,
+                    c: AppColors.maroon,
+                    w: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 7),
+          Padding(
+            padding: const EdgeInsets.only(left: 29),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  roleLabel,
+                  style: AppText.body(
+                    11.5,
+                    c: AppColors.muted,
+                    w: FontWeight.w600,
+                  ),
+                ),
+                if (familyTarget > 0) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    'Family Target: ${fmt(familyTarget)} Naam',
+                    style: AppText.body(
+                      12,
+                      c: AppColors.ink,
+                      w: FontWeight.w600,
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 4),
+                Text(
+                  'Your personal Sankalp target remains separate.',
+                  style: AppText.body(
+                    10.5,
+                    c: AppColors.muted,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _loadDailyTarget() async {
@@ -1628,6 +1737,9 @@ class _SankalpCardState extends State<_SankalpCard> {
               ),
             ],
           ),
+
+          // Family linkage: personal target remains independent.
+          if (widget.familyLink != null) _familyLinkSection(),
 
           // Daily Target section: active Sankalps only.
           if (!widget.isCompleted) ...[

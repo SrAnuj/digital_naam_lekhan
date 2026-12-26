@@ -48,6 +48,74 @@
           ]
         }
       }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:996738008737:android:8e6d6a3c4f2b1cc8a012e0",
+        "android_client_info": {
+          "package_name": "com.premierwebtech.vridhinaamjap"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "996738008737-5kpkgj73jf63ulmtld0t4p72v3pltrek.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.premierwebtech.vridhinaamjap",
+            "certificate_hash": "7696c110604db61359d2c42266a2c637162e0059"
+          }
+        },
+        {
+          "client_id": "996738008737-fdpgshjet8dbpv766e2ddeum4dq9u1jf.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.premierwebtech.vridhinaamjap",
+            "certificate_hash": "b40573e3ab3f041f36538b4d7820aee789becb14"
+          }
+        },
+        {
+          "client_id": "996738008737-qpisptj43rqahhkrkdg7bg1jdotu1327.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.premierwebtech.vridhinaamjap",
+            "certificate_hash": "1c9132eac9888a2233742384b86e23fdd825b87f"
+          }
+        },
+        {
+          "client_id": "996738008737-s3ps0o42ailf5n759u132ttrlbp98hf1.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.premierwebtech.vridhinaamjap",
+            "certificate_hash": "6b870fe1070191063f2e62c06a6b6dd8eb6a0ea2"
+          }
+        },
+        {
+          "client_id": "996738008737-bh8r7taj37l5hfs4lof7cssocrh4cfv0.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCFa6F2hGr8H_4o9-XeK7d63N2hv6xoy_0"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "996738008737-bh8r7taj37l5hfs4lof7cssocrh4cfv0.apps.googleusercontent.com",
+              "client_type": 3
+            },
+            {
+              "client_id": "996738008737-91l4fv70d8t30kq9h3m02i5bv4bq6bbo.apps.googleusercontent.com",
+              "client_type": 2,
+              "ios_info": {
+                "bundle_id": "com.example.digitalNaamLekhan"
+              }
+            }
+          ]
+        }
+      }
     }
   ],
   "configuration_version": "1"

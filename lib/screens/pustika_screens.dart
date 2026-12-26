@@ -1583,7 +1583,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
                   Expanded(
                     child: Text(
                       AppState.deity == null
-                          ? 'Naam Lekhan'
+                          ? 'Vridhi Naam Jap'
                           : 'श्री ${AppState.deity!.hi}',
                       style: AppText.body(13),
                     ),
@@ -1894,8 +1894,8 @@ class _PaymentScreenState extends State<PaymentScreen> {
         'currency': currency,
         'name': 'NaamVriddhi',
         'description': latestVariant.isDigital
-            ? 'Digital Naam Lekhan Pustika'
-            : 'Printed Naam Lekhan Pustika',
+            ? 'Vridhi Naam Jap Pustika'
+            : 'Printed Vridhi Naam Jap Pustika',
         'order_id': razorpayOrderId,
         'prefill': {
           'contact': _customerPhoneController.text.trim(),
@@ -2753,7 +2753,7 @@ class _ShareCardScreenState extends State<ShareCardScreen> {
               style: AppText.display(18, c: AppColors.ink),
             ),
             Text(
-              'Digital Naam Lekhan',
+              'Vridhi Naam Jap',
               style: AppText.body(11, c: AppColors.muted),
             ),
             const SizedBox(height: 10),
@@ -2798,9 +2798,9 @@ class _ShareCardScreenState extends State<ShareCardScreen> {
         ShareParams(
           title: 'My Naam Completion Card',
           text: '''
-I have completed my Naam Lekhan Sankalp! 🙏
+I have completed my Vridhi Naam Jap Sankalp! 🙏
 
-Start your own Naam Lekhan journey with NaamVriddhi.
+Start your own Vridhi Naam Jap journey with NaamVriddhi.
 
 📲 Download NaamVriddhi App:
 https://play.google.com/store/apps/details?id=YOUR_PACKAGE_NAME
@@ -2833,7 +2833,7 @@ https://play.google.com/store/apps/details?id=YOUR_PACKAGE_NAME
       await Gal.putImageBytes(
         bytes,
         name: 'naam_completion_card',
-        album: 'Digital Naam Lekhan',
+        album: 'Vridhi Naam Jap',
       );
 
       if (mounted) {

@@ -390,7 +390,7 @@ class _WritingScreenState extends State<WritingScreen> {
                       ),
                       Expanded(
                         child: Text(
-                          '${deity?.en ?? 'Naam'} Naam Lekhan',
+                          '${deity?.en ?? 'Vridhi'} Vridhi Naam Jap',
                           textAlign: TextAlign.center,
                           style: AppText.display(
                             18,

@@ -55,7 +55,7 @@ class NaamLekhanApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       navigatorKey: NotificationNavigationService.navigatorKey,
-      title: 'Digital Naam Lekhan',
+      title: 'Vridhi Naam Jap',
       debugShowCheckedModeBanner: false,
       theme: buildTheme(),
       initialRoute: kGallery ? '/gallery' : '/splash',

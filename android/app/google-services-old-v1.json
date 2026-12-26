@@ -1,0 +1,54 @@
+{
+  "project_info": {
+    "project_number": "996738008737",
+    "project_id": "sankalp-b6192",
+    "storage_bucket": "sankalp-b6192.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:996738008737:android:fcb6f688fe7e77b5a012e0",
+        "android_client_info": {
+          "package_name": "com.example.digital_naam_lekhan"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "996738008737-bkga30n83v5od78pf0s2sbh49u3dqe5v.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.example.digital_naam_lekhan",
+            "certificate_hash": "1c9132eac9888a2233742384b86e23fdd825b87f"
+          }
+        },
+        {
+          "client_id": "996738008737-bh8r7taj37l5hfs4lof7cssocrh4cfv0.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCFa6F2hGr8H_4o9-XeK7d63N2hv6xoy_0"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "996738008737-bh8r7taj37l5hfs4lof7cssocrh4cfv0.apps.googleusercontent.com",
+              "client_type": 3
+            },
+            {
+              "client_id": "996738008737-91l4fv70d8t30kq9h3m02i5bv4bq6bbo.apps.googleusercontent.com",
+              "client_type": 2,
+              "ios_info": {
+                "bundle_id": "com.example.digitalNaamLekhan"
+              }
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

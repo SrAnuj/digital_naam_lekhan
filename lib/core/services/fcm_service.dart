@@ -96,7 +96,7 @@ class FcmService {
     try {
       final title = message.notification?.title ??
           message.data['title']?.toString() ??
-          'Digital Naam Lekhan';
+          'Vridhi Naam Jap';
 
       final body = message.notification?.body ??
           message.data['body']?.toString() ??

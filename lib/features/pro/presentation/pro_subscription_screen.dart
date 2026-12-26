@@ -609,7 +609,7 @@ class _ProSubscriptionScreenState extends State<ProSubscriptionScreen> {
           ),
           const SizedBox(height: 12),
           const Text(
-            'Unlock premium features and take your Naam Lekhan journey further.',
+            'Unlock premium features and take your Vridhi Naam Jap journey further.',
             style: TextStyle(
               color: Colors.white,
               height: 1.5,

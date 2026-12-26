@@ -1,4 +1,4 @@
-# Digital Naam Lekhan (Flutter)
+# Vridhi Naam Jap (Flutter)
 
 Phase 2 (MVP app) — all 25 screens designed in Flutter, UI only (no backend yet).
 

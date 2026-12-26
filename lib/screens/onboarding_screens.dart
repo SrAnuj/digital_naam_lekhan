@@ -81,8 +81,8 @@ class _SplashScreenState extends State<SplashScreen>
                 child: Text('ॐ', style: AppText.hindi(96, c: AppColors.maroon)),
               ),
               const SizedBox(height: 8),
-              Text('DIGITAL', style: AppText.cinzel(34)),
-              Text('NAAM LEKHAN',
+              Text('VRIDHI', style: AppText.cinzel(34)),
+              Text('NAAM JAP',
                   style: AppText.cinzel(30, c: AppColors.maroonDark)),
               const SizedBox(height: 18),
               Text('Write. Remember.\nComplete Your Sankalp.',
@@ -134,7 +134,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     (
       Icons.temple_hindu_rounded,
       'A beautiful way to\nremember your Isht Dev',
-      'Start your personal Naam Lekhan journey and create a daily spiritual writing habit.'
+      'Start your personal Vridhi Naam Jap journey and create a daily spiritual writing habit.'
     ),
     (
       Icons.edit_note_rounded,
@@ -389,7 +389,7 @@ class _CreateAccountScreenState extends State<CreateAccountScreen> {
               size: 52, color: AppColors.saffron),
           const SizedBox(height: 8),
           Text('Welcome', style: AppText.display(30)),
-          Text('to Digital Naam Lekhan',
+          Text('to Vridhi Naam Jap',
               style: AppText.body(14, c: AppColors.muted)),
           const SizedBox(height: 32),
           _authButton(

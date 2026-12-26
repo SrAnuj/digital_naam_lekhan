@@ -3,3 +3,10 @@ build/
 .flutter-plugins*
 .packages
 pubspec.lock
+
+# Android release signing files
+android/key.properties
+android/keystore/
+*.jks
+*.keystore
+android/app/google-services-old.json
